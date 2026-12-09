@@ -6,6 +6,10 @@ set BASE_DIR "$WORK_DIR/.."
 set SCRIPTS_DIR "$BASE_DIR/script"
 set SRC_DIR "$BASE_DIR/rtl/vhdl"
 
+proc doDelete {} {
+    delete_obj [get_db designs]
+}
+
 # Save the exact input scripts for later comparison.
 set snapshot_dir [file join $WORK_DIR script_snapshots genus_[clock microseconds]]
 file mkdir $snapshot_dir
@@ -23,6 +27,7 @@ syn_opt
 report_area > reports/baseline_area.rpt
 report_timing -max_paths 10 > reports/baseline_timing.rpt
 report_gates > reports/baseline_gates.rpt
+report_power > reports/baseline_power.rpt
 
 write_hdl > outputs/${DESIGN}_synth.v
 write_sdc > outputs/${DESIGN}_synth.sdc
