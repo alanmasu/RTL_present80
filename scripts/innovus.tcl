@@ -100,7 +100,7 @@ proc doPinPlacement {} {
 # Baseline experiment. Change ONE variable at a time.
 proc doFloorPlan {} {
     # floorPlan -fplanOrigin l -s 500 700 20 20 20 20
-    floorPlan -site CoreSite -r 1 0.20 20 20 20 20
+    floorPlan -site CoreSite -r 1 0.50 20 20 20 20
     checkFPlan
 
     # Call the pin assignment procedure
