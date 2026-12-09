@@ -1,82 +1,52 @@
 #!/usr/bin/env python3
-"""Generate a local HTML comparison. Python standard library only."""
-import argparse
-import difflib
-import html
-import re
+import argparse, difflib, html, json, re
 from pathlib import Path
+E=html.escape
+N=r'[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?'
+def read(p): return p.read_text(errors='replace') if p.is_file() else ''
+def metric(files, patterns, mode='last', unit=''):
+    found=[]
+    for p in files:
+        if not p.is_file(): continue
+        for pat in patterns:
+            vals=re.findall(pat,read(p),re.I|re.M)
+            if vals:
+                v=min(map(float,vals)) if mode=='min' else float(vals[-1])
+                return dict(v=v,unit=unit,source=p.as_uri(),status='parsed')
+        found.append(p)
+    return dict(v=None,unit=unit,source=found[0].as_uri() if found else '',status='unrecognized format' if found else 'missing: '+', '.join(p.name for p in files))
+def collect(r,tool):
+    p=r/'reports'; i=tool=='Innovus'; prefix='09_postroute' if i else 'baseline'
+    def m(names,patterns,mode='last',unit=''): return metric([p/n for n in names],patterns,mode,unit)
+    def f(s): return prefix+'_'+s+'.rpt'
+    area=m([f('area'),f('summary')],[rf'^\s*(?:total (?:cell |instance )?area|cell area|standard cell area|total standard cell area)\s*[:=]\s*({N})(?:\s*(?:um\^?2|µm²))?\s*$'])
+    slack=[rf'^\s*slack(?:\s*\([^)]*\))?\s*[:=]?\s*({N})\s*(?:\([^)]*\))?\s*$',rf'^\s*(?:=\s*)?slack\s*[:=]\s*({N})\s*$']
+    out={'Cell area':area,'Setup slack':m([f('timing_setup' if i else 'timing')],slack,'min'),'Hold slack':m([f('timing_hold')],slack,'min'),'Total power':m([f('power')],[rf'^\s*total power\s*[:=]\s*({N})\s*$',rf'^\s*total power\s*[:=]\s*({N})\s*W\s*$'],unit='report units')}
+    if i:
+        out.update({'Core area':m([f('core')],[rf'^Core area:\s*({N})\s*$']),'Utilization':m([f('summary')],[rf'^\s*(?:(?:core|placement|effective|standard cell)\s+)?utili[sz]ation\s*[:=]\s*({N})\s*%\s*$'],unit='%'),'DRC':m(['10_verifyDRC.rpt'],[r'^\s*Total (?:DRC )?violations\s*[:=]\s*(\d+)\s*$',r'^\s*(\d+)\s+violations?\s+found\.?\s*$']),'Connectivity':m(['10_verifyLVS.rpt'],[r'^\s*Total (?:connectivity )?errors\s*[:=]\s*(\d+)\s*$']),'LVS':dict(v=None,unit='',source='',status='not run: verifyConnectivity is not LVS')})
+    return out
 
-E = html.escape
-NUM = r'[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?'
+def snap(r,t):
+    a=sorted((r/'script_snapshots').glob(t.lower()+'_*')); return a[-1] if a else None
 
-def read(p):
-    return p.read_text(errors='replace') if p.is_file() else ''
-
-def extract(p, pattern):
-    matches = re.findall(pattern, read(p), re.I | re.M)
-    return matches[-1] if matches else None
-
-def cell(p, pattern, timing=False):
-    v = extract(p, pattern)
-    if v is None:
-        return '<td class="unknown">N/A</td>'
-    cls = ('bad' if float(v) < 0 else 'good') if timing else ''
-    return f'<td class="{cls}">{E(v)} <a href="{E(p.resolve().as_uri())}">report</a></td>'
-
-def slack(p):
-    # Only explicitly labelled slack values, not arrival/required times.
-    values = re.findall(r'^\s*slack(?:\s*\([^)]*\))?\s*[:=]?\s*('+NUM+r')\s*$', read(p), re.I|re.M)
-    if not values:
-        return '<td class="unknown">N/A</td>'
-    v = min(map(float, values))
-    return f'<td class="{"bad" if v<0 else "good"}">{v:g} <a href="{E(p.resolve().as_uri())}">report</a></td>'
-
-def check(p, pattern):
-    v = extract(p, pattern)
-    if v is None:
-        return '<td class="unknown">N/A'+(f' <a href="{E(p.resolve().as_uri())}">report</a>' if p.is_file() else '')+'</td>'
-    return f'<td class="{"good" if int(v)==0 else "bad"}">{E(v)} <a href="{E(p.resolve().as_uri())}">report</a></td>'
-
-def snapshot(run, tool):
-    dirs = sorted((run/'script_snapshots').glob(tool+'_*'))
-    return dirs[-1] if dirs else None, len(dirs)
-
-def diff(a,b,tool):
-    x,n = snapshot(a,tool); y,m = snapshot(b,tool)
-    if not x or not y: return '<p>Snapshot unavailable.</p>'
+def diff(a,b,t):
+    x,y=snap(a,t),snap(b,t)
+    if not x or not y:return 'Snapshot unavailable'
     out=[]
-    for name in sorted({p.name for p in x.iterdir() if p.is_file()} | {p.name for p in y.iterdir() if p.is_file()}):
-        out.extend(difflib.unified_diff(read(x/name).splitlines(),read(y/name).splitlines(),fromfile=a.name+'/'+name,tofile=b.name+'/'+name,lineterm=''))
-    return f'<p>Latest snapshots ({n}, {m} recorded). Earlier snapshots remain on disk.</p><pre>{E(chr(10).join(out) or "No changes")}</pre>'
+    for n in sorted({p.name for p in x.iterdir() if p.is_file()}|{p.name for p in y.iterdir() if p.is_file()}):
+        out.extend(difflib.unified_diff(read(x/n).splitlines(),read(y/n).splitlines(),fromfile=a.name+'/'+n,tofile=b.name+'/'+n,lineterm=''))
+    return '\n'.join(out) or 'No changes'
 
 def main():
-    ap=argparse.ArgumentParser(); ap.add_argument('root',nargs='?',default='.'); args=ap.parse_args()
-    root=Path(args.root).resolve(); runs=sorted((p for p in root.glob('work_*') if p.is_dir()),key=lambda p:(0,int(p.name[5:])) if p.name[5:].isdigit() else (1,p.name))
-    parts=['<!doctype html><meta charset="utf-8"><title>Run comparison</title><style>body{font:15px system-ui;margin:2em}table{border-collapse:collapse}td,th{padding:.6em;border:1px solid #ccc;text-align:left}.bad{background:#ffd9d9}.good{background:#daf1dc}.unknown{color:#777}pre{overflow:auto;background:#eee;padding:1em}a{font-size:.8em}</style><h1>Run comparison</h1><p>Red: negative reported slack or nonzero violations. Green: nonnegative reported slack or zero violations. N/A: missing or unrecognized data. Timing refers only to reported paths; not sign-off. Values retain report units.</p>']
-    for tool in ('innovus','genus'):
-        parts.append(f'<h2>{tool.title()}</h2><table><tr><th>Run</th><th>Cell area</th><th>Setup slack</th><th>Hold slack</th><th>Power total</th>'+('<th>Core area</th><th>DRC count</th><th>Connectivity errors</th><th>LVS</th>' if tool=='innovus' else '')+'</tr>')
-        for r in runs:
-            p=r/'reports'; prefix='09_postroute' if tool=='innovus' else 'baseline'
-            area=cell(p/(prefix+'_area.rpt'),r'^\s*(?:Total cell area|Cell area)\s*[:=]\s*('+NUM+r')\s*$')
-            setup=slack(p/(prefix+('_timing_setup.rpt' if tool=='innovus' else '_timing.rpt')))
-            hold=slack(p/(prefix+'_timing_hold.rpt'))
-            power=cell(p/(prefix+'_power.rpt'),r'^\s*Total power\s*[:=]\s*('+NUM+r')\s*(?:[munp]?W)?\s*$')
-            # Power units are not normalized; link raw report.
-            if tool=='innovus':
-                extra=cell(p/(prefix+'_core.rpt'),r'^Core area:\s*('+NUM+r')\s*$')+check(p/'10_verifyDRC.rpt',r'^\s*Total (?:DRC )?violations\s*[:=]\s*(\d+)\s*$')+check(p/'10_verifyLVS.rpt',r'^\s*Total (?:connectivity )?errors\s*[:=]\s*(\d+)\s*$')+'<td class="unknown">Not run</td>'
-            else: extra=''
-            parts.append('<tr><th>'+E(r.name)+'</th>'+area+setup+hold+power+extra+'</tr>')
-        parts.append('</table>')
-    parts.append('<h2>Script differences (consecutive runs)</h2>')
-    for a,b in zip(runs,runs[1:]):
-        parts.append(f'<details><summary>{E(a.name)} → {E(b.name)}</summary>')
-        for tool in ('genus','innovus'): parts.append(f'<h3>{tool}</h3>'+diff(a,b,tool))
-        parts.append('</details>')
-    parts.append('<h2>Raw reports</h2>')
-    for r in runs:
-        parts.append(f'<details><summary>{E(r.name)}</summary>')
-        for p in sorted((r/'reports').glob('*.rpt')):
-            if p.is_file(): parts.append(f'<div><a href="{E(p.resolve().as_uri())}">{E(p.name)}</a></div>')
-        parts.append('</details>')
-    dest=root/'scratch/comparison.html'; dest.write_text('\n'.join(parts),encoding='utf-8'); print(dest)
-if __name__=='__main__': main()
+    ap=argparse.ArgumentParser();ap.add_argument('root',nargs='?',default='.');args=ap.parse_args();root=Path(args.root).resolve()
+    runs=sorted([p for p in root.glob('work_*') if p.is_dir()],key=lambda p:(0,int(p.name[5:])) if p.name[5:].isdigit() else (1,p.name))
+    data={r.name:{t:collect(r,t) for t in ('Innovus','Genus')} for r in runs}
+    diffs={a.name+'|'+b.name:{t:diff(a,b,t) for t in ('Innovus','Genus')} for a in runs for b in runs}
+    payload=json.dumps([data,diffs]).replace('<','\\u003c')
+    page='''<!doctype html><meta charset="utf-8"><title>Run comparison</title><style>body{font:15px system-ui;margin:2em}table{border-collapse:collapse;margin-bottom:2em}td,th{border:1px solid #ccc;padding:.6em;text-align:left}.bad{background:#ffd9d9}.good{background:#daf1dc}small{display:block;color:#666}pre{white-space:pre-wrap;background:#eee;padding:1em}input{width:7em}</style><h1>Run comparison</h1><p>Requirements are editable; blank means unspecified. Timing is minimum reported path slack, not sign-off. Compare only equivalent units, views and constraints. Power and area retain report units.</p><div id="overview"></div><h2>Pairwise comparison</h2><label>Reference <select id="a"></select></label> <label>Candidate <select id="b"></select></label><div id="pair"></div><script>const [data,diffs]=PAYLOAD; const names=Object.keys(data), tools=['Innovus','Genus'];const req={};const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const fmt=v=>Number(v.toPrecision(6));const timing=k=>k.endsWith('slack');const lower=k=>['Cell area','Core area','Total power','DRC','Connectivity'].includes(k);const zero=k=>['DRC','Connectivity'].includes(k);function target(t,k){return req[t+k]??(timing(k)||zero(k)?'0':'')}function cell(m,t,k){if(m.v===null)return `<td>N/A<small>${esc(m.status)}</small>${m.source?`<a href="${esc(m.source)}">report</a>`:''}</td>`;let q=target(t,k),cl=q===''?'':(timing(k)?m.v>=Number(q):m.v<=Number(q))?'good':'bad';return `<td class="${cl}">${fmt(m.v)} ${esc(m.unit)} <a href="${esc(m.source)}">report</a></td>`}function render(){if(!names.length){overview.textContent='No work_* directories found';return}overview.innerHTML=tools.map(t=>`<h2>${t}</h2><table><tr><th>Metric</th><th>Requirement</th>${names.map(n=>`<th>${esc(n)}</th>`).join('')}</tr>${Object.keys(data[names[0]][t]).map(k=>`<tr><th>${k}</th><td>${k==='LVS'?'Pass':`<input type="number" step="any" data-t="${t}" data-k="${k}" value="${esc(target(t,k))}"> ${timing(k)?'min':'max'}`}</td>${names.map(n=>cell(data[n][t][k],t,k)).join('')}</tr>`).join('')}</table>`).join('');overview.querySelectorAll('input').forEach(e=>e.onchange=()=>{req[e.dataset.t+e.dataset.k]=e.value;render()});pair.innerHTML=tools.map(t=>`<h3>${t}</h3><table><tr><th>Metric</th><th>Reference</th><th>Candidate</th><th>Delta B-A</th><th>Delta %</th><th>Assessment</th></tr>${Object.keys(data[a.value][t]).map(k=>{let x=data[a.value][t][k],y=data[b.value][t][k],ok=x.v!==null&&y.v!==null&&x.unit===y.unit,d=ok?y.v-x.v:null;let assessment=!ok?'Unknown':d===0?'Unchanged':timing(k)?(d>0?'Improved':'Worse'):lower(k)?(d<0?'Improved':'Worse'):'No preferred direction';return `<tr><th>${k}</th>${cell(x,t,k)}${cell(y,t,k)}<td>${ok?fmt(d)+(k==='Utilization'?' pp':''):'N/A'}</td><td>${ok&&x.v!==0?fmt(100*d/Math.abs(x.v))+'%':'N/A'}</td><td>${assessment}</td></tr>`}).join('')}</table><details><summary>Script diff</summary><pre>${esc(diffs[a.value+'|'+b.value][t])}</pre></details>`).join('')}for(const e of [a,b]){e.innerHTML=names.map(n=>`<option>${esc(n)}</option>`).join('');e.onchange=render}if(names.length)b.value=names.at(-1);render();</script>'''.replace('PAYLOAD',payload)
+    dest=root/'scratch/comparison.html';dest.write_text(page,encoding='utf-8');print(dest)
+    for n,ts in data.items():
+        for t,ms in ts.items():
+            for k,m in ms.items():
+                if m['v'] is None: print(n,t,k,m['status'])
+if __name__=='__main__':main()
