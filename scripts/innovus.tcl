@@ -13,8 +13,44 @@ set script_path [info script]
 # set DB_DIR "$BL_DIR/baseline.db"
 
 ## Source the environment file to set up the Innovus environment variables and paths.
+# Save the exact input scripts for later comparison.
+set snapshot_dir [file join $WORK_DIR script_snapshots innovus_[clock microseconds]]
+file mkdir $snapshot_dir
+file copy [info script] $snapshot_dir/
+foreach name {environment.tcl utils.tcl mmmc.tcl} {
+    file copy "$SCRIPT_DIR/$name" $snapshot_dir/
+}
+if {[file exists "$BASE_DIR/env.tcl"]} {
+    file copy "$BASE_DIR/env.tcl" $snapshot_dir/
+}
+
 source "$SCRIPT_DIR/environment.tcl"
 source "$SCRIPT_DIR/utils.tcl"
+
+proc doDelete {} {
+    freeDesign
+}
+
+proc doCompareRuns {} {
+    set script "$::BASE_DIR/utils/compare.py"
+
+    if {![file exists $script]} {
+        error "Comparison script not found: $script"
+    }
+
+    puts "Project directory: $::BASE_DIR"
+    puts "Python script: $script"
+    puts "Running comparison..."
+
+    exec env \
+        -u LD_LIBRARY_PATH \
+        -u PYTHONHOME \
+        -u PYTHONPATH \
+        /usr/bin/python3 -u $script $::BASE_DIR \
+        >@ stdout 2>@ stderr
+
+    puts "Comparison completed."
+}
 
 ## Exporting script path for re-load the same
 set script_path [info script]
@@ -288,15 +324,7 @@ proc doFinalChecks {} {
 }
 
 proc doBuildAll {} {
-    # doInitDesign
-    doFloorPlan
-    doPowerPlan
-    doPlaceCells
-    doPreCTS
-    doClockTreeSynthesis
-    doRoutingDesign
-    doPostRouteOptimization
-    doFinalChecks
+    doBuild 0
 }
 
 proc doBuild {fromStep} {
@@ -327,6 +355,7 @@ proc doBuild {fromStep} {
     if {$fromStep < 9} {
         doFinalChecks
     }
+    doCompareRuns
 }
 
 proc doReload {} {
