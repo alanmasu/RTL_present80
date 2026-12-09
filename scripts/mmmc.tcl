@@ -25,7 +25,7 @@ create_delay_corner -name DC_HOLD  -library_set LIB_FF -rc_corner RC_TYP
 
 
 # Constraing
-create_constraint_mode -name FUNC -sdc_files  $BL_DIR/baseline.sdc
+create_constraint_mode -name FUNC -sdc_files  $SDC_FILE
 
 
 # Creating analysis views
