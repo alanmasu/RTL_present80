@@ -13,6 +13,17 @@ set script_path [info script]
 # set DB_DIR "$BL_DIR/baseline.db"
 
 ## Source the environment file to set up the Innovus environment variables and paths.
+# Save the exact input scripts for later comparison.
+set snapshot_dir [file join $WORK_DIR script_snapshots innovus_[clock microseconds]]
+file mkdir $snapshot_dir
+file copy [info script] $snapshot_dir/
+foreach name {environment.tcl utils.tcl mmmc.tcl} {
+    file copy "$SCRIPT_DIR/$name" $snapshot_dir/
+}
+if {[file exists "$BASE_DIR/env.tcl"]} {
+    file copy "$BASE_DIR/env.tcl" $snapshot_dir/
+}
+
 source "$SCRIPT_DIR/environment.tcl"
 source "$SCRIPT_DIR/utils.tcl"
 

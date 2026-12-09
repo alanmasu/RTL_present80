@@ -6,6 +6,12 @@ set BASE_DIR "$WORK_DIR/.."
 set SCRIPTS_DIR "$BASE_DIR/script"
 set SRC_DIR "$BASE_DIR/rtl/vhdl"
 
+# Save the exact input scripts for later comparison.
+set snapshot_dir [file join $WORK_DIR script_snapshots genus_[clock microseconds]]
+file mkdir $snapshot_dir
+file copy [info script] $snapshot_dir/
+file copy "$BASE_DIR/constraints/${DESIGN}_typ.sdc" $snapshot_dir/
+
 set_db library $LIB
 read_hdl -language vhdl "$SRC_DIR/PresentEnc.vhd" "$SRC_DIR/AsyncMux.vhd" "$SRC_DIR/counter.vhd" "$SRC_DIR/keyupd.vhd" "$SRC_DIR/kody.vhd" "$SRC_DIR/pLayer.vhd" "$SRC_DIR/PresentStateMachine.vhd" "$SRC_DIR/Reg.vhd" "$SRC_DIR/slayer.vhd"
 elaborate $DESIGN
