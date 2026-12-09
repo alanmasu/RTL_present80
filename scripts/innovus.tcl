@@ -27,6 +27,21 @@ if {[file exists "$BASE_DIR/env.tcl"]} {
 source "$SCRIPT_DIR/environment.tcl"
 source "$SCRIPT_DIR/utils.tcl"
 
+proc doDelete {} {
+    freeDesign
+}
+
+proc compareRuns {} {
+    set project_dir [file normalize [pwd]]
+    set script [file join $project_dir ../utils/compare.py]
+
+    if {![file exists $script]} {
+        error "Comparison script not found: $script"
+    }
+
+    puts [exec python3 $script $project_dir 2>@1]
+}
+
 ## Exporting script path for re-load the same
 set script_path [info script]
 
@@ -299,15 +314,7 @@ proc doFinalChecks {} {
 }
 
 proc doBuildAll {} {
-    # doInitDesign
-    doFloorPlan
-    doPowerPlan
-    doPlaceCells
-    doPreCTS
-    doClockTreeSynthesis
-    doRoutingDesign
-    doPostRouteOptimization
-    doFinalChecks
+    doBuild 0
 }
 
 proc doBuild {fromStep} {
@@ -338,6 +345,7 @@ proc doBuild {fromStep} {
     if {$fromStep < 9} {
         doFinalChecks
     }
+    compareRuns
 }
 
 proc doReload {} {

@@ -10,6 +10,17 @@ proc doDelete {} {
     delete_obj [get_db designs]
 }
 
+proc compareRuns {} {
+    set project_dir [file normalize [pwd]]
+    set script [file join $project_dir ../utils/compare.py]
+
+    if {![file exists $script]} {
+        error "Comparison script not found: $script"
+    }
+
+    puts [exec python3 $script $project_dir 2>@1]
+}
+
 # Save the exact input scripts for later comparison.
 set snapshot_dir [file join $WORK_DIR script_snapshots genus_[clock microseconds]]
 file mkdir $snapshot_dir
@@ -32,3 +43,5 @@ report_power > reports/baseline_power.rpt
 write_hdl > outputs/${DESIGN}_synth.v
 write_sdc > outputs/${DESIGN}_synth.sdc
 write_db baseline.db
+
+compareRuns
