@@ -16,6 +16,9 @@ set script_path [info script]
 source "$SCRIPT_DIR/environment.tcl"
 source "$SCRIPT_DIR/utils.tcl"
 
+## Exporting script path for re-load the same
+set script_path [info script]
+
 set init_verilog $NETLIST
 set init_top_cell $TOP
 set init_lef_file [list $TECH_LEF $CELL_LEF $PHYS_LEF]
@@ -61,7 +64,7 @@ proc doPinPlacement {} {
 # Baseline experiment. Change ONE variable at a time.
 proc doFloorPlan {} {
     # floorPlan -fplanOrigin l -s 500 700 20 20 20 20
-    floorPlan -site CoreSite -r 1 0.50 20 20 20 20
+    floorPlan -site CoreSite -r 1 0.20 20 20 20 20
     checkFPlan
 
     # Call the pin assignment procedure
@@ -141,7 +144,7 @@ proc doPowerPlan {} {
         -direction vertical \
         -width 4 \
         -spacing 4 \
-        -number_of_sets 1 \
+        -number_of_sets 2 \
         -start_from left \
         -start_offset 85 \
         -stop_offset 75 \
