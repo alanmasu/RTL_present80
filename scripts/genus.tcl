@@ -10,15 +10,25 @@ proc doDelete {} {
     delete_obj [get_db designs]
 }
 
-proc compareRuns {} {
-    set project_dir [file normalize [pwd]]
-    set script [file join $project_dir ../utils/compare.py]
+proc doCompareRuns {} {
+    set script "$::BASE_DIR/utils/compare.py"
 
     if {![file exists $script]} {
         error "Comparison script not found: $script"
     }
 
-    puts [exec python3 $script $project_dir 2>@1]
+    puts "Project directory: $::BASE_DIR"
+    puts "Python script: $script"
+    puts "Running comparison..."
+
+    exec env \
+        -u LD_LIBRARY_PATH \
+        -u PYTHONHOME \
+        -u PYTHONPATH \
+        /usr/bin/python3 -u $script $::BASE_DIR \
+        >@ stdout 2>@ stderr
+
+    puts "Comparison completed."
 }
 
 # Save the exact input scripts for later comparison.
@@ -44,4 +54,4 @@ write_hdl > outputs/${DESIGN}_synth.v
 write_sdc > outputs/${DESIGN}_synth.sdc
 write_db baseline.db
 
-compareRuns
+doCompareRuns
