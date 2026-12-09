@@ -18,5 +18,6 @@ report_area > reports/baseline_area.rpt
 report_timing -max_paths 10 > reports/baseline_timing.rpt
 report_gates > reports/baseline_gates.rpt
 
-write_hdl > reports/baseline_mapped.v
+write_hdl > outputs/${DESIGN}_synth.v
+write_sdc > outputs/${DESIGN}_synth.sdc
 write_db baseline.db
