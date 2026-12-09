@@ -124,7 +124,13 @@ proc doPowerPlan {} {
         -trim_antenna_back_to_shape none \
         -spacing_type edge_to_edge \
         -spacing_from_block 0 \
-        -stripe_min3_power.enc.dat.tmp/PresentEnc.techData.gz' ...{ padcore_ring  block_ring } \
+        -stripe_min_length stripe_width \
+        -stacked_via_top_layer met5 \
+        -stacked_via_bottom_layer met1 \
+        -via_using_exact_crossover_size false \
+        -split_vias false \
+        -orthogonal_only true \
+        -allow_jog { padcore_ring  block_ring } \
         -skip_via_on_pin {  standardcell } \
         -skip_via_on_wire_shape {  noshape   }
 
