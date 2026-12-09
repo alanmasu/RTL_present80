@@ -1,14 +1,15 @@
-set DESIGN timing_challenge
+set DESIGN PresentEnc
 set LIB "/cad/dk/c/Sky130/sky130_scl_9T_0.1.2/sky130_scl_9T/lib/sky130_tt_1.8_25_nldm.lib"
 
 set WORK_DIR "$env(PWD)"
 set BASE_DIR "$WORK_DIR/.."
-set SYNTH_DIR "$BASE_DIR/synthesis"
+set SCRIPTS_DIR "$BASE_DIR/script"
+set SRC_DIR "$BASE_DIR/rtl/vhdl"
 
 set_db library $LIB
-read_hdl -language sv "$SYNTH_DIR/timing_challenge.sv"
+read_hdl -language vhdl "$SRC_DIR/PresentEnc.vhd" "$SRC_DIR/AsyncMux.vhd" "$SRC_DIR/counter.vhd" "$SRC_DIR/keyupd.vhd" "$SRC_DIR/kody.vhd" "$SRC_DIR/pLayer.vhd" "$SRC_DIR/PresentStateMachine.vhd" "$SRC_DIR/Reg.vhd" "$SRC_DIR/slayer.vhd"
 elaborate $DESIGN
-read_sdc "$SYNTH_DIR/constraints_8ns.sdc"
+read_sdc "$BASE_DIR/constraints/${DESIGN}_typ.sdc"
 check_design -all
 syn_generic
 syn_map
