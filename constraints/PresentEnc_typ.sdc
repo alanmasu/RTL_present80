@@ -1,1 +1,1 @@
-create_clock -name "clk" -period 0.8 -waveform {0.0 0.4} [get_ports clk]
+create_clock -name "clk" -period 1.0 -waveform {0.0 0.5} [get_ports clk]
