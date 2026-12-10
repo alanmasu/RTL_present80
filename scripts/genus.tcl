@@ -47,7 +47,7 @@ read_mmmc "$SCRIPTS_DIR/synthesis_mmmc.tcl"
 set CELL_LEF "$SKY130_DIR/sky130_scl_9T_0.1.2/sky130_scl_9T/lef/sky130_scl_9T.lef"
 set TECH_LEF "$SKY130_DIR/sky130_scl_9T_0.1.2/sky130_scl_9T_tech/lef/sky130_scl_9T.tlef"
 set PHYS_LEF "$SKY130_DIR/sky130_scl_9T_0.1.2/sky130_scl_9T_tech/lef/sky130_scl_9T_phyCells.lef"
-read_physical -lef [concat $TECH_LEF $PHYS_LEF $CELL_LEF]
+read_physical -lef [concat $TECH_LEF $CELL_LEF $PHYS_LEF]
 
 #Optimization
 set_db syn_generic_effort high
@@ -68,7 +68,10 @@ set_db / .use_scan_seqs_for_non_dft false
 
 syn_generic -create_floorplan -physical
 syn_map -physical
+
+cd [get_db designs $DESIGN]
 syn_opt -spatial
+cd [get_db designs $DESIGN]
 
 report_area > reports/baseline_area.rpt
 # report_timing -max_paths 10 > reports/baseline_timing.rpt
