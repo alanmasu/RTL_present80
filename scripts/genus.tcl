@@ -42,6 +42,7 @@ read_hdl -language vhdl "$SRC_DIR/PresentEnc.vhd" "$SRC_DIR/AsyncMux.vhd" "$SRC_
 elaborate $DESIGN
 read_sdc "$BASE_DIR/constraints/${DESIGN}_typ.sdc"
 check_design -all
+set_db / .use_scan_seqs_for_non_dft false
 syn_generic
 syn_map
 syn_opt
