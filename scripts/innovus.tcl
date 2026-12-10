@@ -69,8 +69,20 @@ file mkdir $REPORT_DIR db
 # Exact command/options can vary by Innovus release.
 proc doInitDesign {} {
     init_design
+    # setAnalysisMode -analysisType onChipVariation -cppr both
 
+    # # Add Cost-groups
+    # group_path -name reg2reg -from [all_registers] -to [all_registers]
+    # group_path -name in2reg  -from [all_inputs] -to [all_registers]
+    # group_path -name reg2out -from [all_registers] -to [all_outputs]
+    # group_path -name in2out  -from [all_inputs] -to [all_outputs]
 
+    # setPathGroupOptions reg2reg -effortLevel high
+    # setPathGroupOptions in2reg  -effortLevel low
+    # setPathGroupOptions reg2out -effortLevel low
+    # setPathGroupOptions in2out  -effortLevel low
+
+    # Check design
     checkDesign -all > $::REPORT_DIR/01_checkDesign.rpt
     check_timing > $::REPORT_DIR/01_check_timing.rpt
     # report_analysis_views > $::REPORT_DIR/01_analysis_views.rpt
