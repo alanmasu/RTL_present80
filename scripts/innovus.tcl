@@ -66,6 +66,29 @@ set init_pwr_net VDD
 
 file mkdir $REPORT_DIR db
 
+proc enableOptimizations { } {
+    group_path -name reg2reg -from [all_registers] -to [all_registers]
+    group_path -name in2reg  -from [all_inputs] -to [all_registers]
+    group_path -name reg2out -from [all_registers] -to [all_outputs]
+    group_path -name in2out  -from [all_inputs] -to [all_outputs]
+
+    # setPathGroupOptions is applied AFTER the named group exists.
+    # -effortLevel high/low is seen in Innovus command examples; confirm supported
+    # values and effect in 21.35. High effort can increase runtime.
+    setPathGroupOptions reg2reg -effortLevel high
+    setPathGroupOptions in2reg  -effortLevel low
+    setPathGroupOptions reg2out -effortLevel low
+    setPathGroupOptions in2out  -effortLevel low
+
+
+
+    # Useful-skew controls vary with Innovus release and CTS methodology.
+    # The following switches appeared in the supplied script; confirm every option
+    # and numeric unit with `help setUsefulSkewMode` in the installed 21.35 build.
+    # Do not assume a delay number is in ns without checking the command reference.
+    setUsefulSkewMode -maxAllowedDelay 0.400 -noBoundary false -delayPreCts true
+}
+
 # Exact command/options can vary by Innovus release.
 proc doInitDesign {} {
     init_design
@@ -78,6 +101,8 @@ proc doInitDesign {} {
     # report_area > $::REPORT_DIR/01_area.rpt
     # report_timing -max_paths 10 > $::REPORT_DIR/01_timing.rpt
 
+    enableOptimizations
+    
     saveDesign db/01_initialized.enc
 }
 
@@ -132,7 +157,7 @@ proc doPowerPlan {} {
         -via_using_exact_crossover_size 1 \
         -orthogonal_only true \
         -skip_via_on_pin {  standardcell } \
-        -skip_via_on_wire_shape {  noshape }
+        -skip_via_on_wire_shape { noshape }
 
 
     addRing \
@@ -173,17 +198,21 @@ proc doPowerPlan {} {
         -skip_via_on_pin {  standardcell } \
         -skip_via_on_wire_shape {  noshape   }
 
+    set stripe_width   4
+    set stripe_spacing 4
+    set core_width [dbGet top.fplan.coreBox_sizex]
+    set stripe_startOffset [expr ($core_width / 2) - ($stripe_width + ($stripe_spacing / 2))]
 
     addStripe \
         -nets {VSS VDD} \
         -layer met4 \
         -direction vertical \
-        -width 4 \
-        -spacing 4 \
+        -width $stripe_width \
+        -spacing $stripe_spacing \
         -number_of_sets 1 \
         -start_from left \
-        -start_offset 75 \
-        -stop_offset 75 \
+        -start_offset $stripe_startOffset \
+        -stop_offset 0 \
         -switch_layer_over_obs false \
         -max_same_layer_jog_length 2 \
         -padcore_ring_top_layer_limit met5 \
