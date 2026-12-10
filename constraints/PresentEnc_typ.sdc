@@ -2,7 +2,7 @@ set_units -time ns
 set_units -capacitance pF
 
 # Clock specification
-set CLK_PERIOD 2.3
+set CLK_PERIOD 2.1
 
 create_clock -name clk \
     -period $CLK_PERIOD [get_ports clk]
