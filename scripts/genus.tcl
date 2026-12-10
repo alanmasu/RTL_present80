@@ -43,13 +43,6 @@ elaborate $DESIGN
 read_sdc "$BASE_DIR/constraints/${DESIGN}_typ.sdc"
 check_design -all
 set_db / .use_scan_seqs_for_non_dft false
-
-#Optimization
-set_db syn_generic_effort high
-set_db syn_map_effort high
-set_db syn_opt_effort high
-set_db tns_opto true
-
 syn_generic
 syn_map
 syn_opt
