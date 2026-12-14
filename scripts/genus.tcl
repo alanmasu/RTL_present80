@@ -1,11 +1,16 @@
 set DESIGN PresentEnc
-set LIB "/cad/dk/c/Sky130/sky130_scl_9T_0.1.2/sky130_scl_9T/lib/sky130_tt_1.8_25_nldm.lib"
+set SKY130_DIR "/cad/dk/c/Sky130"
+
+set LIB "${SKY130_DIR}/sky130_scl_9T_0.1.2/sky130_scl_9T/lib/sky130_tt_1.8_25_nldm.lib"
 
 set WORK_DIR "$env(PWD)"
 set BASE_DIR "$WORK_DIR/.."
 set SCRIPTS_DIR "$BASE_DIR/scripts"
 set SRC_DIR "$BASE_DIR/rtl/vhdl"
 set SDC_FILE "$BASE_DIR/constraints/${DESIGN}_typ.sdc"
+
+set mode_MMMC       "false"
+set mode_physical   "false"
 
 proc doDelete {} {
     delete_obj [get_db designs]
@@ -39,15 +44,22 @@ file copy [info script] $snapshot_dir/
 file copy "$BASE_DIR/constraints/${DESIGN}_typ.sdc" $snapshot_dir/
 
 # # Logical Synthesis
-# set_db library $LIB
 
 # Physical Synthesis
-set SKY130_DIR "/cad/dk/c/Sky130"
-read_mmmc "$SCRIPTS_DIR/synthesis_mmmc.tcl"
-set CELL_LEF "$SKY130_DIR/sky130_scl_9T_0.1.2/sky130_scl_9T/lef/sky130_scl_9T.lef"
-set TECH_LEF "$SKY130_DIR/sky130_scl_9T_0.1.2/sky130_scl_9T_tech/lef/sky130_scl_9T.tlef"
-set PHYS_LEF "$SKY130_DIR/sky130_scl_9T_0.1.2/sky130_scl_9T_tech/lef/sky130_scl_9T_phyCells.lef"
-read_physical -lef [concat $TECH_LEF $CELL_LEF $PHYS_LEF]
+if {$mode_MMMC == "true"} {
+    puts "USING MMMC Mode"
+    read_mmmc "$SCRIPTS_DIR/synthesis_mmmc.tcl"
+}else {
+    set_db library $LIB
+}
+
+if {$mode_physical == "true"} {
+    puts "USING Physical Sythesis Mode"
+    set CELL_LEF "$SKY130_DIR/sky130_scl_9T_0.1.2/sky130_scl_9T/lef/sky130_scl_9T.lef"
+    set TECH_LEF "$SKY130_DIR/sky130_scl_9T_0.1.2/sky130_scl_9T_tech/lef/sky130_scl_9T.tlef"
+    set PHYS_LEF "$SKY130_DIR/sky130_scl_9T_0.1.2/sky130_scl_9T_tech/lef/sky130_scl_9T_phyCells.lef"
+    read_physical -lef [concat $TECH_LEF $CELL_LEF $PHYS_LEF]
+}
 
 #Optimization
 set_db syn_generic_effort high
@@ -57,36 +69,52 @@ set_db tns_opto true
 
 read_hdl -language vhdl "$SRC_DIR/PresentEnc.vhd" "$SRC_DIR/AsyncMux.vhd" "$SRC_DIR/counter.vhd" "$SRC_DIR/keyupd.vhd" "$SRC_DIR/kody.vhd" "$SRC_DIR/pLayer.vhd" "$SRC_DIR/PresentStateMachine.vhd" "$SRC_DIR/Reg.vhd" "$SRC_DIR/slayer.vhd"
 elaborate $DESIGN
-init_design -top $DESIGN
-# read_sdc "$BASE_DIR/constraints/${DESIGN}_typ.sdc"
+
+if {$mode_physical == "true"} {
+    init_design -top $DESIGN
+}
+
+if {$mode_MMMC != "true"} {
+    read_sdc "$BASE_DIR/constraints/${DESIGN}_typ.sdc"
+}
+
 check_design -all
 set_db / .use_scan_seqs_for_non_dft false
 
-# syn_generic
-# syn_map
-# syn_opt
+if {$mode_physical == "true"} {
+    syn_generic -create_floorplan -physical
+    syn_map -physical
 
-syn_generic -create_floorplan -physical
-syn_map -physical
-
-cd [get_db designs $DESIGN]
-syn_opt -spatial
-cd [get_db designs $DESIGN]
+    cd [get_db designs $DESIGN]
+    syn_opt -spatialphysical
+    cd [get_db designs $DESIGN]
+}else {
+    syn_generic
+    syn_map
+    syn_opt
+}
 
 report_area > reports/baseline_area.rpt
-# report_timing -max_paths 10 > reports/baseline_timing.rpt
-report_timing -views SETUP -max_paths 10 > reports/baseline_timing.rpt
-# report_timing -views HOLD  -max_paths 10 > reports/baseline_timing_hold.rpt
-
 report_gates > reports/baseline_gates.rpt
-report_power > reports/baseline_power.rpt
-report_power -view SETUP > reports/baseline_power.rpt
-# report_power -view HOLD  > reports/baseline_power_hold.rpt
+
+if {$mode_MMMC == "true"} {
+    report_timing -views SETUP -max_paths 10 > reports/baseline_timing.rpt
+    report_power -view SETUP > reports/baseline_power.rpt
+} else {
+    report_timing -max_paths 10 > reports/baseline_timing.rpt
+    report_power > reports/baseline_power.rpt
+}
 
 write_hdl > outputs/${DESIGN}_synth.v
-write_sdc -view SETUP > outputs/${DESIGN}_synth.sdc
+if {$mode_MMMC == "true"} {
+    write_sdc -view SETUP > outputs/${DESIGN}_synth.sdc
+} else {
+    write_sdc > outputs/${DESIGN}_synth.sdc
+}
 write_db baseline.db
 
-write_db -common baseline_innovus 
+if {$mode_physical == "true"} {
+    write_db -common baseline_innovus 
+}
 
 doCompareRuns
