@@ -9,7 +9,7 @@ set SCRIPTS_DIR "$BASE_DIR/scripts"
 set SRC_DIR "$BASE_DIR/rtl/vhdl"
 set SDC_FILE "$BASE_DIR/constraints/${DESIGN}_typ.sdc"
 
-set mode_MMMC       "false"
+set mode_MMMC       "true"
 set mode_physical   "false"
 
 proc doDelete {} {
@@ -49,7 +49,7 @@ file copy "$BASE_DIR/constraints/${DESIGN}_typ.sdc" $snapshot_dir/
 if {$mode_MMMC == "true"} {
     puts "USING MMMC Mode"
     read_mmmc "$SCRIPTS_DIR/synthesis_mmmc.tcl"
-}else {
+} else {
     set_db library $LIB
 }
 
@@ -70,11 +70,9 @@ set_db tns_opto true
 read_hdl -language vhdl "$SRC_DIR/PresentEnc.vhd" "$SRC_DIR/AsyncMux.vhd" "$SRC_DIR/counter.vhd" "$SRC_DIR/keyupd.vhd" "$SRC_DIR/kody.vhd" "$SRC_DIR/pLayer.vhd" "$SRC_DIR/PresentStateMachine.vhd" "$SRC_DIR/Reg.vhd" "$SRC_DIR/slayer.vhd"
 elaborate $DESIGN
 
-if {$mode_physical == "true"} {
+if {$mode_MMMC == "true"} {
     init_design -top $DESIGN
-}
-
-if {$mode_MMMC != "true"} {
+} else {
     read_sdc "$BASE_DIR/constraints/${DESIGN}_typ.sdc"
 }
 
@@ -88,7 +86,7 @@ if {$mode_physical == "true"} {
     cd [get_db designs $DESIGN]
     syn_opt -spatialphysical
     cd [get_db designs $DESIGN]
-}else {
+} else {
     syn_generic
     syn_map
     syn_opt
