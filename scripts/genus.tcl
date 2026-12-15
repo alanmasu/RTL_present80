@@ -12,36 +12,14 @@ set SDC_FILE "$BASE_DIR/constraints/${DESIGN}_typ.sdc"
 set mode_MMMC       "false"
 set mode_physical   "true"
 
+source "$SCRIPTS_DIR/utils.tcl"
+
 proc doDelete {} {
     delete_obj [get_db designs]
 }
 
-proc doCompareRuns {} {
-    set script "$::BASE_DIR/utils/compare.py"
-
-    if {![file exists $script]} {
-        error "Comparison script not found: $script"
-    }
-
-    puts "Project directory: $::BASE_DIR"
-    puts "Python script: $script"
-    puts "Running comparison..."
-
-    exec env \
-        -u LD_LIBRARY_PATH \
-        -u PYTHONHOME \
-        -u PYTHONPATH \
-        /usr/bin/python3 -u $script $::BASE_DIR \
-        >@ stdout 2>@ stderr
-
-    puts "Comparison completed."
-}
-
-# Save the exact input scripts for later comparison.
-set snapshot_dir [file join $WORK_DIR script_snapshots genus_[clock microseconds]]
-file mkdir $snapshot_dir
-file copy [info script] $snapshot_dir/
-file copy "$BASE_DIR/constraints/${DESIGN}_typ.sdc" $snapshot_dir/
+doSnapshot genus [list $SCRIPTS_DIR/genus.tcl $SCRIPTS_DIR/synthesis_mmmc.tcl $SCRIPTS_DIR/utils.tcl $SDC_FILE]
+doSaveGitHash
 
 # # Logical Synthesis
 

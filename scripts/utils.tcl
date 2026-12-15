@@ -1,3 +1,30 @@
+# Helpers shared by genus.tcl and innovus.tcl.
+
+# Copy the scripts used by this run into script_snapshots/<name>_<time>/
+proc doSnapshot {name files} {
+    set dir $::WORK_DIR/script_snapshots/${name}_[clock microseconds]
+    file mkdir $dir
+    foreach f $files {
+        if {[file exists $f]} {
+            file copy $f $dir/
+        }
+    }
+}
+
+# Write the current git commit hash into git.txt
+proc doSaveGitHash {} {
+    catch {exec env -u LD_LIBRARY_PATH git --git-dir=$::BASE_DIR/.git rev-parse HEAD > $::WORK_DIR/git.txt}
+}
+
+# Regenerate scratch/comparrison.html
+proc doCompareRuns {} {
+    exec env -u LD_LIBRARY_PATH -u PYTHONHOME -u PYTHONPATH \
+        /usr/bin/python3 -u $::BASE_DIR/utils/compare.py $::BASE_DIR \
+        >@ stdout 2>@ stderr
+}
+
+# ---- Innovus only ----
+
 proc doCoreReport {name} {
     # Die and core: box, W x H, area
     redirect $::REPORT_DIR/${name}_core.rpt {
