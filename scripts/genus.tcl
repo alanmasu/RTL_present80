@@ -52,7 +52,14 @@ set_db tns_opto true
 if {![info exists env(RTL_FILES)]} {
     error "RTL_FILES not set: run Genus with make (make synth / make genus)"
 }
-read_hdl -language vhdl {*}$env(RTL_FILES)
+# One file at a time, in list order; language from the extension
+foreach f $env(RTL_FILES) {
+    switch -- [file extension $f] {
+        .vhd - .vhdl { read_hdl -language vhdl $f }
+        .sv          { read_hdl -sv $f }
+        default      { read_hdl $f }
+    }
+}
 elaborate $DESIGN
 
 # if {$mode_MMMC == "true" || $mode_physical == "true" } {

@@ -1,8 +1,38 @@
-# Design Process description
+# PresentEnc: RTL to layout flow (Genus + Innovus + Xcelium)
+
+## Template setup
+
+| Folder | Content |
+|---|---|
+| `rtl/vhdl/` | synthesizable RTL |
+| `rtl/sim/` | testbenches `test_<NAME>.sv` |
+| `constraints/` | SDC `<DESIGN>_typ.sdc` |
+| `scripts/` | Genus (`genus.tcl`, `synthesis_mmmc.tcl`), Innovus (`innovus.tcl`, `environment.tcl`, `mmmc.tcl`), shared helpers (`utils.tcl`) |
+| `utils/compare.py` | run comparison page (`scratch/comparrison.html`) |
+| `work_live/` | current run (not saved) |
+| `work_<N>/` | saved runs |
+| `sim/` | SimVision layouts `test_<NAME>.svcf`; `sim/out/` simulation output |
+
+What to change for a new design:
+
+| What | Where |
+|---|---|
+| Top module / entity name | `DESIGN` in [scripts/genus.tcl:1](scripts/genus.tcl#L1) **and** `TOP` in [scripts/environment.tcl:1](scripts/environment.tcl#L1) |
+| RTL directory | `RTL_DIR` in [Makefile:32](Makefile#L32) (or `make ... RTL_DIR=<dir>`) |
+| RTL files | `RTL` in [Makefile:33](Makefile#L33): VHDL packages before the files that use them, otherwise any order (also not the instantiation order) |
+| RTL language | nothing: chosen by extension, `.vhd`/`.vhdl` VHDL, `.v` Verilog, `.sv` SystemVerilog (Genus and xrun) |
+| Clock period, I/O delays | [constraints/PresentEnc_typ.sdc:5](constraints/PresentEnc_typ.sdc#L5) (file name `<DESIGN>_typ.sdc`, see [scripts/genus.tcl:9](scripts/genus.tcl#L9); clock port `clk`) |
+| Pin placement | `doPinPlacement` in [scripts/innovus.tcl:80](scripts/innovus.tcl#L80): the pin names are PresentEnc's (`plaintext`, `key`, `ciphertext`, `clk reset start ready`), rewrite them |
+| Floorplan density / aspect ratio | `floorPlan -site CoreSite -r <aspect> <density> ...` in [scripts/innovus.tcl:98](scripts/innovus.tcl#L98) |
+| Power ring / stripes | `doPowerPlan` in [scripts/innovus.tcl:115](scripts/innovus.tcl#L115) |
+| Genus mode | `mode_MMMC`, `mode_physical` in [scripts/genus.tcl:11](scripts/genus.tcl#L11) |
+| PDK / libraries | `SKY130_DIR` in [scripts/genus.tcl:2](scripts/genus.tcl#L2) and [scripts/environment.tcl:3](scripts/environment.tcl#L3); single library (non-MMMC Genus) `LIB` in [scripts/genus.tcl:4](scripts/genus.tcl#L4) |
+| Corners | [scripts/synthesis_mmmc.tcl:6](scripts/synthesis_mmmc.tcl#L6) (Genus), [scripts/mmmc.tcl:7](scripts/mmmc.tcl#L7) (Innovus) |
+| Testbench | `rtl/sim/test_<NAME>.sv`, e.g. [rtl/sim/test_PresentEnc.sv](rtl/sim/test_PresentEnc.sv) (see Simulation) |
+
 ## Simulation
 What to set up:
-1. **RTL files**: list them in the `Makefile`, variable `RTL`, in compile order
-   (packages first). The same list is used by Genus.
+1. **RTL files**: list them in the `Makefile`, variable `RTL` (see Template setup).
 2. **Testbench**: `rtl/sim/test_<NAME>.sv`, with `module test_<NAME>`.
    It must print `TEST PASSED` when everything is OK and end with `$finish`.
 
@@ -86,3 +116,34 @@ Other End Arrival Time          0.203    <- clock at the capture CK (= (C) below
 
 Use the `Delay` column for the launch side, not the `Arrival Time` column:
 the launch arrivals include the `-0.195` source latency, the capture ones do not.
+
+## Commands
+
+### make (from the project root)
+
+| Command | What it does |
+|---|---|
+| `make all` | `synth` + `pnr` + `save` + `compare` |
+| `make synth [FORCE=1]` | Genus in a new `work_live/` (refuses if `work_live` exists, unless `FORCE=1`) |
+| `make pnr [FORCE=1] [FROM=work_N]` | Innovus full flow in `work_live/` (refuses if a P&R exists, unless `FORCE=1`, which deletes the old one); `FROM` takes the netlist of `work_N` |
+| `make save` | `work_live/` → `work_<N+1>/`, creates an empty `note.md` |
+| `make discard` | deletes `work_live/` |
+| `make compare` | regenerates `scratch/comparrison.html` |
+| `make genus` | interactive Genus in `work_live/` (`source ../scripts/genus.tcl` runs the synthesis) |
+| `make innovus` | interactive Innovus in `work_live/` with `innovus.tcl` loaded (commands below) |
+| `make sim_<NAME>` | simulates `rtl/sim/test_<NAME>.sv`, prints PASS/FAIL |
+| `make waves_<NAME>` | SimVision on the last `sim_<NAME>` |
+
+`synth` and `pnr` stop `make` with an error if the tool flow fails.
+
+### Innovus console (`make innovus`)
+
+| Command | What it does |
+|---|---|
+| `doBuildAll` | whole flow, then comparison |
+| `doBuild <N>` | flow from step N: 0 init, 1 floorplan, 2 power, 3 place, 4 pre-CTS, 5 CTS, 6 route, 7 post-route, 8 DRC/LVS. For N > 0 restore the previous stage first: `restoreDesign db/<stage>.enc.dat PresentEnc` |
+| `doInitDesign`, `doFloorPlan`, `doPowerPlan`, `doPlaceCells`, `doPreCTS`, `doClockTreeSynthesis`, `doRoutingDesign`, `doPostRouteOptimization`, `doFinalChecks` | one step each |
+| `doReports <name> [1]` | all reports as `reports/<name>_*.rpt` (`1` = also clock-tree reports) |
+| `doReload` | reloads `innovus.tcl` after editing it |
+| `doCompareRuns` | regenerates the comparison page |
+| `doDelete` | frees the loaded design |

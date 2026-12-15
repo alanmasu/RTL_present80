@@ -26,10 +26,14 @@ INNOVUS_FILES := db checkDesign timingReports .cadence innovus.* innovus_temp_* 
                  reports/0[0-9]_* reports/10_* script_snapshots/innovus_* \
                  *.checkPin.rpt *.conn.rpt* *.geom.rpt* pvsUI_ipvs.log rc_model.bin scheduling_file.cts.*
 
-# RTL in compile order (used by Genus and xrun): packages first (kody before PresentStateMachine)
-RTL := kody.vhd AsyncMux.vhd counter.vhd keyupd.vhd pLayer.vhd slayer.vhd \
-       Reg.vhd PresentStateMachine.vhd PresentEnc.vhd
-export RTL_FILES := $(addprefix $(CURDIR)/rtl/vhdl/,$(RTL))
+# RTL files (paths from the project root), used by Genus and xrun.
+# Order: VHDL packages before the files that use them; otherwise any order.
+# Language by extension: .vhd/.vhdl = VHDL, .v = Verilog, .sv = SystemVerilog.
+RTL_DIR ?= rtl/vhdl
+RTL := $(RTL_DIR)/kody.vhd $(RTL_DIR)/AsyncMux.vhd $(RTL_DIR)/counter.vhd $(RTL_DIR)/keyupd.vhd \
+       $(RTL_DIR)/pLayer.vhd $(RTL_DIR)/slayer.vhd $(RTL_DIR)/Reg.vhd \
+       $(RTL_DIR)/PresentStateMachine.vhd $(RTL_DIR)/PresentEnc.vhd
+export RTL_FILES := $(addprefix $(CURDIR)/,$(RTL))
 SIM_OUT := sim/out
 
 .PHONY: all synth pnr save discard compare genus innovus
