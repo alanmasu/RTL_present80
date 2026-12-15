@@ -31,6 +31,8 @@ SIM_OUT := sim/out
 
 .PHONY: synth pnr save discard compare
 
+all: synth pnr save compare
+
 synth:
 	@if [ -d $(LIVE) ] && [ "$(FORCE)" != 1 ]; then \
 	  echo "ERROR: $(LIVE) has an unsaved run: make save | make discard | make synth FORCE=1"; exit 1; fi
