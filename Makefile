@@ -8,6 +8,12 @@
 #   make save                           work_live -> work_<N+1>
 #   make discard                        delete work_live
 #   make compare                        regenerate scratch/comparrison.html
+#
+# Functional simulation of testbench rtl/sim/test_<NAME>.sv (module test_<NAME>):
+#   make sim_<NAME>                     xrun in sim/out/test_<NAME>/ (log, waves .shm)
+#   make waves_<NAME>                   open SimVision on that simulation
+# SimVision layout: File > Save Command Script... as sim/test_<NAME>.svcf; it is
+# then loaded by every `make waves_<NAME>`.   Example: make sim_PresentEnc
 
 LIVE := work_live
 NEXT := work_$(shell ls -d work_* 2>/dev/null | sed -n 's/^work_\([0-9][0-9]*\)$$/\1/p' | sort -n | tail -1 | awk '{print $$1+1} END {if (NR==0) print 1}')
@@ -17,6 +23,11 @@ NEXT := work_$(shell ls -d work_* 2>/dev/null | sed -n 's/^work_\([0-9][0-9]*\)$
 INNOVUS_FILES := db checkDesign timingReports .cadence innovus.* innovus_temp_* \
                  reports/0[0-9]_* reports/10_* script_snapshots/innovus_* \
                  *.checkPin.rpt *.conn.rpt* *.geom.rpt* pvsUI_ipvs.log rc_model.bin scheduling_file.cts.*
+
+# RTL in compile order: the kody package must come before PresentStateMachine
+RTL := kody.vhd AsyncMux.vhd counter.vhd keyupd.vhd pLayer.vhd slayer.vhd \
+       Reg.vhd PresentStateMachine.vhd PresentEnc.vhd
+SIM_OUT := sim/out
 
 .PHONY: synth pnr save discard compare
 
@@ -48,3 +59,16 @@ discard:
 
 compare:
 	python3 utils/compare.py .
+
+sim_%:
+	rm -rf $(SIM_OUT)/test_$* && mkdir -p $(SIM_OUT)/test_$*
+	printf 'database -open waves -shm -into test_$*.shm -default\nprobe -create test_$* -all -depth all -database waves\nrun\nexit\n' \
+	    > $(SIM_OUT)/test_$*/test_$*.tcl
+	cd $(SIM_OUT)/test_$* && xrun -64bit -v93 -access +rwc -l test_$*.log \
+	    $(addprefix ../../../rtl/vhdl/,$(RTL)) ../../../rtl/sim/test_$*.sv \
+	    -top test_$* -input test_$*.tcl
+	@grep -q "TEST PASSED" $(SIM_OUT)/test_$*/test_$*.log && echo "SIM test_$*: PASS" || \
+	  { echo "SIM test_$*: FAIL (see $(SIM_OUT)/test_$*/test_$*.log)"; exit 1; }
+
+waves_%:
+	cd $(SIM_OUT)/test_$* && simvision test_$*.shm $(if $(wildcard sim/test_$*.svcf),-input ../../test_$*.svcf)
