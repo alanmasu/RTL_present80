@@ -6,7 +6,6 @@ set LIB "${SKY130_DIR}/sky130_scl_9T_0.1.2/sky130_scl_9T/lib/sky130_tt_1.8_25_nl
 set WORK_DIR "$env(PWD)"
 set BASE_DIR "$WORK_DIR/.."
 set SCRIPTS_DIR "$BASE_DIR/scripts"
-set SRC_DIR "$BASE_DIR/rtl/vhdl"
 set SDC_FILE "$BASE_DIR/constraints/${DESIGN}_typ.sdc"
 
 set mode_MMMC       "false"
@@ -49,7 +48,11 @@ set_db syn_map_effort high
 set_db syn_opt_effort high
 set_db tns_opto true
 
-read_hdl -language vhdl "$SRC_DIR/PresentEnc.vhd" "$SRC_DIR/AsyncMux.vhd" "$SRC_DIR/counter.vhd" "$SRC_DIR/keyupd.vhd" "$SRC_DIR/kody.vhd" "$SRC_DIR/pLayer.vhd" "$SRC_DIR/PresentStateMachine.vhd" "$SRC_DIR/Reg.vhd" "$SRC_DIR/slayer.vhd"
+# RTL file list (compile order) comes from the Makefile: variable RTL
+if {![info exists env(RTL_FILES)]} {
+    error "RTL_FILES not set: run Genus with make (make synth / make genus)"
+}
+read_hdl -language vhdl {*}$env(RTL_FILES)
 elaborate $DESIGN
 
 # if {$mode_MMMC == "true" || $mode_physical == "true" } {
@@ -80,6 +83,8 @@ if {$mode_physical == "true"} {
 
 report_area > reports/baseline_area.rpt
 report_gates > reports/baseline_gates.rpt
+# WNS, TNS, violating paths, cell count, area
+report_qor > reports/baseline_qor.rpt
 
 if {$mode_MMMC == "true"} {
     report_timing -views SETUP -max_paths 10 > reports/baseline_timing.rpt
@@ -102,5 +107,3 @@ if {$mode_physical == "true"} {
 }
 
 doCompareRuns
-
-exit 0

@@ -314,6 +314,8 @@ proc doPostRouteOptimization {} {
     saveDesign db/${rpt_name}.enc
 
     timeDesign -postRoute -outDir $::REPORT_DIR/09_postroute_timeDesign.rpt
+    # Hold WNS, TNS and violating paths after routing
+    timeDesign -postRoute -hold -outDir $::REPORT_DIR/09_postroute_timeDesign_hold.rpt
 }
 
 proc doFinalChecks {} {

@@ -8,6 +8,8 @@
 #   make save                           work_live -> work_<N+1>
 #   make discard                        delete work_live
 #   make compare                        regenerate scratch/comparrison.html
+#   make genus                          interactive Genus in work_live
+#   make innovus                        interactive Innovus in work_live, innovus.tcl loaded (doBuild, doReports...)
 #
 # Functional simulation of testbench rtl/sim/test_<NAME>.sv (module test_<NAME>):
 #   make sim_<NAME>                     xrun in sim/out/test_<NAME>/ (log, waves .shm)
@@ -24,12 +26,13 @@ INNOVUS_FILES := db checkDesign timingReports .cadence innovus.* innovus_temp_* 
                  reports/0[0-9]_* reports/10_* script_snapshots/innovus_* \
                  *.checkPin.rpt *.conn.rpt* *.geom.rpt* pvsUI_ipvs.log rc_model.bin scheduling_file.cts.*
 
-# RTL in compile order: the kody package must come before PresentStateMachine
+# RTL in compile order (used by Genus and xrun): packages first (kody before PresentStateMachine)
 RTL := kody.vhd AsyncMux.vhd counter.vhd keyupd.vhd pLayer.vhd slayer.vhd \
        Reg.vhd PresentStateMachine.vhd PresentEnc.vhd
+export RTL_FILES := $(addprefix $(CURDIR)/rtl/vhdl/,$(RTL))
 SIM_OUT := sim/out
 
-.PHONY: synth pnr save discard compare
+.PHONY: all synth pnr save discard compare genus innovus
 
 all: synth pnr save compare
 
@@ -38,7 +41,7 @@ synth:
 	  echo "ERROR: $(LIVE) has an unsaved run: make save | make discard | make synth FORCE=1"; exit 1; fi
 	rm -rf $(LIVE)
 	mkdir -p $(LIVE)/reports $(LIVE)/outputs
-	cd $(LIVE) && genus -files ../scripts/genus.tcl
+	cd $(LIVE) && genus -files ../scripts/synth.tcl
 
 pnr:
 	@if [ -d $(LIVE)/db ] && [ "$(FORCE)" != 1 ]; then \
@@ -62,12 +65,20 @@ discard:
 compare:
 	python3 utils/compare.py .
 
+genus:
+	mkdir -p $(LIVE)/reports $(LIVE)/outputs
+	cd $(LIVE) && genus
+
+innovus:
+	mkdir -p $(LIVE)/reports $(LIVE)/outputs
+	cd $(LIVE) && innovus -init ../scripts/innovus.tcl
+
 sim_%:
 	rm -rf $(SIM_OUT)/test_$* && mkdir -p $(SIM_OUT)/test_$*
 	printf 'database -open waves -shm -into test_$*.shm -default\nprobe -create test_$* -all -depth all -database waves\nrun\nexit\n' \
 	    > $(SIM_OUT)/test_$*/test_$*.tcl
 	cd $(SIM_OUT)/test_$* && xrun -64bit -v93 -access +rwc -l test_$*.log \
-	    $(addprefix ../../../rtl/vhdl/,$(RTL)) ../../../rtl/sim/test_$*.sv \
+	    $(RTL_FILES) ../../../rtl/sim/test_$*.sv \
 	    -top test_$* -input test_$*.tcl
 	@grep -q "TEST PASSED" $(SIM_OUT)/test_$*/test_$*.log && echo "SIM test_$*: PASS" || \
 	  { echo "SIM test_$*: FAIL (see $(SIM_OUT)/test_$*/test_$*.log)"; exit 1; }

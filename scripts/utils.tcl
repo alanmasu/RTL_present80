@@ -36,9 +36,11 @@ proc doSaveGitInfo {} {
 
 # Regenerate scratch/comparrison.html
 proc doCompareRuns {} {
-    exec env -u LD_LIBRARY_PATH -u PYTHONHOME -u PYTHONPATH \
-        /usr/bin/python3 -u $::BASE_DIR/utils/compare.py $::BASE_DIR \
-        >@ stdout 2>@ stderr
+    if {[catch {exec env -u LD_LIBRARY_PATH -u PYTHONHOME -u PYTHONPATH \
+            /usr/bin/python3 -u $::BASE_DIR/utils/compare.py $::BASE_DIR \
+            >@ stdout 2>@ stderr} err]} {
+        puts "WARNING: comparison failed: $err"
+    }
 }
 
 # ---- Innovus only ----
