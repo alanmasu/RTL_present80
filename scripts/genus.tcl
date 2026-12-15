@@ -9,8 +9,8 @@ set SCRIPTS_DIR "$BASE_DIR/scripts"
 set SRC_DIR "$BASE_DIR/rtl/vhdl"
 set SDC_FILE "$BASE_DIR/constraints/${DESIGN}_typ.sdc"
 
-set mode_MMMC       "true"
-set mode_physical   "false"
+set mode_MMMC       "false"
+set mode_physical   "true"
 
 proc doDelete {} {
     delete_obj [get_db designs]
@@ -58,7 +58,11 @@ if {$mode_physical == "true"} {
     set CELL_LEF "$SKY130_DIR/sky130_scl_9T_0.1.2/sky130_scl_9T/lef/sky130_scl_9T.lef"
     set TECH_LEF "$SKY130_DIR/sky130_scl_9T_0.1.2/sky130_scl_9T_tech/lef/sky130_scl_9T.tlef"
     set PHYS_LEF "$SKY130_DIR/sky130_scl_9T_0.1.2/sky130_scl_9T_tech/lef/sky130_scl_9T_phyCells.lef"
-    read_physical -lef [concat $TECH_LEF $CELL_LEF $PHYS_LEF]
+    if {$mode_MMMC == "true"} {
+        read_physical -lef [concat $TECH_LEF $CELL_LEF $PHYS_LEF]
+    } else {
+        set_db lef_library [concat $TECH_LEF $CELL_LEF $PHYS_LEF]
+    }
 }
 
 #Optimization
@@ -70,9 +74,12 @@ set_db tns_opto true
 read_hdl -language vhdl "$SRC_DIR/PresentEnc.vhd" "$SRC_DIR/AsyncMux.vhd" "$SRC_DIR/counter.vhd" "$SRC_DIR/keyupd.vhd" "$SRC_DIR/kody.vhd" "$SRC_DIR/pLayer.vhd" "$SRC_DIR/PresentStateMachine.vhd" "$SRC_DIR/Reg.vhd" "$SRC_DIR/slayer.vhd"
 elaborate $DESIGN
 
-if {$mode_MMMC == "true"} {
+# if {$mode_MMMC == "true" || $mode_physical == "true" } {
+if {$mode_MMMC == "true" } {
     init_design -top $DESIGN
-} else {
+} 
+
+if {$mode_MMMC != "true"} {
     read_sdc "$BASE_DIR/constraints/${DESIGN}_typ.sdc"
 }
 
@@ -82,10 +89,11 @@ set_db / .use_scan_seqs_for_non_dft false
 if {$mode_physical == "true"} {
     syn_generic -create_floorplan -physical
     syn_map -physical
-
-    cd [get_db designs $DESIGN]
-    syn_opt -spatialphysical
-    cd [get_db designs $DESIGN]
+    if {$mode_MMMC == "true"} {
+        syn_opt -spatial
+    } else {
+        syn_opt
+    }
 } else {
     syn_generic
     syn_map
@@ -116,3 +124,5 @@ if {$mode_physical == "true"} {
 }
 
 doCompareRuns
+
+exit 0
