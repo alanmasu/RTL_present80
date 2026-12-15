@@ -72,5 +72,8 @@ proc doReports {name {withCTS 0}} {
         report_clock_tree > $::REPORT_DIR/${name}_clock_tree.rpt
         # Insertion delay and skew
         report_ccopt_skew_groups -file $::REPORT_DIR/${name}_skew_groups.rpt
+        # Critical path with both clock paths (launch and capture "Other End Path"):
+        # path skew = clock arrival at capture CK - clock arrival at launch CK
+        report_timing -path_type full_clock -max_paths 1 > $::REPORT_DIR/${name}_timing_full_clock.rpt
     }
 }
