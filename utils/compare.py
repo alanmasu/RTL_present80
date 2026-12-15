@@ -22,54 +22,81 @@ def parse_sdc_clock(path):
         vals += [float(v) for v in re.findall(pat, text, re.I)]
     return vals[0] if vals else None
 
-def parse_innovus_targets(r):
-    files=[]
-    snapdirs=sorted((r/'script_snapshots').glob('innovus_*')) if (r/'script_snapshots').is_dir() else []
-    for d in reversed(snapdirs):
-        files += [p for p in d.glob('innovus.tcl') if p.is_file()]
-    files += sorted(r.rglob('innovus.tcl'))
-    for p in files:
-        text=read(p)
-        # floorPlan -r <aspect> <utilization> ...
-        m=re.search(r'\bfloorPlan\b[^\n]*\s-r\s+\S+\s+('+N+r')\b', text, re.I)
-        if m:
-            return {'v':float(m.group(1))*100.0,'unit':'%','source':p.as_uri(),'status':'initial floorplan utilization from Innovus script'}
-    return {'v':None,'unit':'%','source':'','status':'initial floorplan utilization not found in Innovus script'}
+def sdc_clock_ns(path):
+    """Clock period in ns, honouring `set_units -time 1000ps` style headers."""
+    v=parse_sdc_clock(path)
+    if v is None: return None
+    u=re.search(r'^\s*set_units\b[^\n]*-time\s+(\d*\.?\d*)\s*(ps|ns|us)\b',read(path),re.M|re.I)
+    return v*(float(u.group(1) or 1)*{'ps':1e-3,'ns':1.0,'us':1e3}[u.group(2).lower()] if u else 1.0)
 
-def find_sdcs(r):
-    candidates=[]
-    # Prefer the two historical snapshots used by the flow.
-    for d in sorted((r/'script_snapshots').glob('*')) if (r/'script_snapshots').is_dir() else []:
-        for p in d.glob('*.sdc'):
-            if p.is_file(): candidates.append(p)
-    for p in sorted(r.rglob('*.sdc')):
-        if p not in candidates: candidates.append(p)
-    return candidates
+def snap_files(r,tool,pattern):
+    d=snap(r,tool)
+    return sorted(d.glob(pattern)) if d else []
+
+def clock_target(r,tool):
+    """Genus: the SDC Genus read (copied into its last snapshot). Innovus: the SDC Genus wrote.
+    No fallback: if the SDC is missing or has no clock, the target is N/A."""
+    if tool=='Genus':
+        files,where=snap_files(r,'Genus','*.sdc'),'Genus input SDC (last snapshot)'
+    else:
+        files,where=(sorted((r/'outputs').glob('*_synth.sdc')) if (r/'outputs').is_dir() else []),'Genus output SDC'
+    for p in files:
+        v=sdc_clock_ns(p)
+        if v is not None:
+            return dict(v=v,unit='ns',source=p.as_uri(),status=f'{where}: {p.name}',display=f'{v:g} ns',warn=False)
+    status=f'no clock period in {where}' if files else f'{where} not found'
+    return dict(v=None,unit='ns',source=files[0].as_uri() if files else '',status=status,display=None,warn=False)
+
+# Active (non-comment) floorplan command in a script; Stylus or legacy syntax.
+FP_CMD=re.compile(r'^\s*(floorPlan|create_floorplan)\b(.*)$',re.M)
+def floorplan_targets(r):
+    """Aspect ratio and initial utilization from the floorplan command in the last Innovus
+    script snapshot. Logs are not read: no snapshot or no -r/-core_density_size -> N/A."""
+    def na(unit,status,src=''): return dict(v=None,unit=unit,source=src,status=status,display=None,warn=False)
+    scripts=snap_files(r,'Innovus','innovus*.tcl')
+    if not scripts:
+        return na('%','no Innovus script snapshot'),na('','no Innovus script snapshot')
+    for p in scripts:
+        for cmd,args in FP_CMD.findall(read(p)):
+            src,how=p.as_uri(),f'{p.parent.name}/{p.name}: {cmd}{args}'.strip()[:200]
+            m=re.search(rf'(?:\s-r|-core_density_size)\s+\{{?\s*({N})\s+({N})',args)
+            if m:
+                a,u=float(m.group(1)),float(m.group(2))*100
+                return (dict(v=u,unit='%',source=src,status=how,display=f'{u:g} %',warn=False),
+                        dict(v=a,unit='',source=src,status=how,display=f'{a:g}',warn=False))
+            return na('%','floorplan has no target utilization: '+how,src),na('','floorplan has no target aspect ratio: '+how,src)
+    return na('%','no floorplan command in script snapshot',scripts[0].as_uri()),na('','no floorplan command in script snapshot',scripts[0].as_uri())
+
+def sessions(r,tool):
+    """How many times the tool was started in this run dir (snapshots, else log files).
+    Reports keep only the last session, so >1 is flagged."""
+    d=r/'script_snapshots'
+    n=len(list(d.glob(tool.lower()+'_*'))) if d.is_dir() else 0
+    how='script snapshots'
+    if not n:
+        stem=tool.lower()+'.log'
+        n=len([p for p in r.glob(stem+'*') if re.fullmatch(re.escape(stem)+r'\d*',p.name)]); how='log files'
+    if not n: return dict(v=None,unit='',source='',status='no sessions found',display=None,warn=False)
+    return dict(v=n,unit='',source='',status=f'{n} {tool} sessions ({how}); reports are from the last one only' if n>1 else f'1 session ({how})',display=str(n),warn=n>1)
 
 def parse_targets(r):
-    sdcs=find_sdcs(r)
-    clocks=[]
-    for p in sdcs:
-        v=parse_sdc_clock(p)
-        if v is not None: clocks.append((p,v))
-    # Keep distinct SDC sources; generated and input SDC are both useful.
-    unique=[]
-    seen=set()
-    for p,v in clocks:
-        key=(round(v,12),p.name)
-        if key not in seen:
-            unique.append((p,v)); seen.add(key)
-    clock = unique[0][1] if unique else None
-    if unique and any(abs(v-clock)>1e-9 for _,v in unique):
-        clock_status='conflicting SDC clock periods: '+', '.join(f'{p.name}={v:g} ns' for p,v in unique)
-    elif unique:
-        clock_status='parsed from SDC: '+', '.join(f'{p.name}={v:g} ns' for p,v in unique)
-    else:
-        clock_status='clock period not found in SDC files'
-    return {
-        'Target clock period': {'v':clock,'unit':'ns','source':unique[0][0].as_uri() if unique else '', 'status':clock_status, 'display': ' / '.join(f'{v:g} ns' for _,v in unique) if unique else '—'},
-        'Initial floorplan utilization': parse_innovus_targets(r),
-    }
+    util,aspect=floorplan_targets(r)
+    return {'Genus':{'Target clock period':clock_target(r,'Genus'),'Sessions':sessions(r,'Genus')},
+            'Innovus':{'Target clock period':clock_target(r,'Innovus'),'Initial floorplan utilization':util,'Target aspect ratio':aspect,'Sessions':sessions(r,'Innovus')}}
+
+def read_note(r):
+    for n in ('note.md','note.txt','notes.md','notes.txt'):
+        p=r/n
+        if p.is_file(): return dict(text=read(p).strip(),source=p.as_uri(),name=n)
+    return None
+
+def core_aspect(r,name):
+    """Core height / width from the doCoreReport output (same convention as floorPlan -r)."""
+    p=r/'reports'/name
+    if not p.is_file(): return dict(v=None,unit='',source='',status='missing: '+str(p))
+    m=re.search(rf'^Core W x H:\s*({N})\s*x\s*({N})\s*$',read(p),re.M)
+    if not m or float(m.group(1))==0: return dict(v=None,unit='',source=p.as_uri(),status='unrecognized format')
+    return dict(v=float(m.group(2))/float(m.group(1)),unit='',source=p.as_uri(),status='parsed')
 
 def collect(r,tool):
     i=tool=='Innovus'; prefix='09_postroute' if i else 'baseline'
@@ -88,6 +115,7 @@ def collect(r,tool):
          'Total power':m([f('power')],[rf'^\s*Total Power:\s*({N})\s*$'],unit='mW')}
     if i:
         out.update({'Core area':m([f('core')],[rf'^Core area:\s*({N})\s*$'],unit='um²'),
+        'Aspect ratio':core_aspect(r,f('core')),
         'Utilization':m([f('summary')],[rf'^\s*Effective Utilization:\s*({N})\s*$'],unit='%',scale=100),
         'DRC':m(['10_verifyDRC.rpt'],[r'Verification Complete\s*:\s*(\d+) Viols\.']),
         'Connectivity':m(['10_verifyLVS.rpt'],[r'Verification Complete\s*:\s*(\d+) Viols\.']),
@@ -155,12 +183,14 @@ def main():
     for r in runs:
         targets=parse_targets(r)
         data[r.name]['_targets']=targets
+        data[r.name]['_note']=read_note(r)
     diffs={a.name+'|'+b.name:{t:diff(a,b,t) for t in ('Innovus','Genus')} for a in runs for b in runs}
     payload=json.dumps([data,diffs]).replace('<','\\u003c')
-    page='''<!doctype html><meta charset="utf-8"><title>Run comparison</title><style>body{font:15px system-ui;margin:2em}table{border-collapse:collapse;margin-bottom:2em}td,th{border:1px solid #ccc;padding:.6em;text-align:left}td.bad{background-color:#ffd9d9 !important;color:#9b1515}td.good{background-color:#daf1dc !important;color:#126329}td.unknown{background-color:#eee;color:#555}td.neutral{background-color:#edf2fa}small{display:block;color:#666}pre{white-space:pre-wrap;background:#eee;padding:1em}input{width:7em}th.best{background:#dbeafe;border:3px solid #2563eb}td.best{border-left:3px solid #2563eb;border-right:3px solid #2563eb}.diff{width:100%;table-layout:fixed;font:12px monospace}.diff td,.diff th{border:0;padding:3px 6px;vertical-align:top}.diff td{white-space:pre-wrap;overflow-wrap:anywhere}.diff col.num{width:5ch}.diff .ln{color:#777;text-align:right;background:#f3f4f6;white-space:nowrap;overflow-wrap:normal}.diff .gap{text-align:center;color:#777;background:#f3f4f6}.diff td:nth-child(3){border-left:1px solid #ccc}.diff .del{background:#ffd9d9}.diff .add{background:#daf1dc}</style><h1>Run comparison</h1><p><span style="background:#daf1dc;color:#126329;padding:6px">PASS / Improved</span> <span style="background:#ffd9d9;color:#9b1515;padding:6px">FAIL / Worse</span> <span style="background:#edf2fa;padding:6px">Neutral / No target</span> <span style="background:#eee;padding:6px">Unavailable</span></p><p>Slack deltas are omitted because constraints may differ. Slack heatmap is independent and never overrides timing failures. Heatmap compares runs within each metric (green = better, red = worse). Higher utilization and lower clock period are preferred. PASS/FAIL uses zero slack or zero violations. Clock period estimate is the reported same-edge setup separation, assuming single-cycle paths; not a measured minimum period. Timing is minimum reported path slack, not sign-off. Compare only equivalent units, views and constraints. Power in mW for supplied report format; Genus timing converted from ps to ns. Genus baseline timing summary may be from an earlier stage; path report used instead.</p><label><input id="heat" type="checkbox" style="width:auto"> Relative heatmap</label> <label><input id="slackHeat" type="checkbox" style="width:auto"> Slack heatmap (compare equivalent constraints only)</label><div id="overview"></div><h2>Pairwise comparison</h2><label>Reference <select id="a"></select></label> <label>Candidate <select id="b"></select></label><div id="pair"></div><script>const [data,diffs]=PAYLOAD; const overview=document.getElementById('overview'),pair=document.getElementById('pair'),a=document.getElementById('a'),b=document.getElementById('b'); const names=Object.keys(data), tools=['Innovus','Genus'];const heat=document.getElementById('heat');heat.onchange=()=>render();const slackHeat=document.getElementById('slackHeat');slackHeat.onchange=()=>render();const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const fmt=v=>Number(v.toPrecision(6));const timing=k=>k.endsWith('slack');const lower=k=>['Cell area','Core area','Total power','DRC','Connectivity','Clock period estimate'].includes(k);const higher=k=>timing(k)||k==='Utilization';const zero=k=>['DRC','Connectivity'].includes(k);function target(t,k){return timing(k)||zero(k)?0:null}function targetText(n,t,k){if(timing(k))return '≥ 0';if(zero(k))return '0';if(k==='Clock period estimate'){let q=data[n]._targets?.['Target clock period'];return q&&q.v!==null?fmt(q.v)+' '+q.unit:'—'}if(k==='Utilization'){let q=data[n]._targets?.['Initial floorplan utilization'];return q&&q.v!==null?fmt(q.v)+' '+q.unit+' initial':'—'}if(k==='Initial floorplan utilization')return '—';return '—'}function cell(m,t,k){if(m.v===null)return `<td class="unknown">N/A<small>${esc(m.status)}</small>${m.source?`<a href="${esc(m.source)}">report</a>`:''}</td>`;let q=target(t,k),cl=timing(k)&&m.v<0?'bad':q===null?'neutral':(timing(k)?m.v>=q:m.v<=q)?'good':'bad';return `<td class="${cl}">${fmt(m.v)} ${esc(m.unit)} ${cl==="bad"?" — FAIL":cl==="good"?" — PASS":""} <a href="${esc(m.source)}">report</a></td>`}function winners(t){const objectives=t==='Genus'?['Cell area','Total power','Clock period estimate']:['Core area','Total power','Clock period estimate','Utilization'];const checks=t==='Genus'?['Setup slack']:['Setup slack','Hold slack','DRC','Connectivity'];const eligible=names.filter(n=>objectives.every(k=>Number.isFinite(data[n][t][k]?.v))&&checks.every(k=>{const v=data[n][t][k]?.v;return Number.isFinite(v)&&(timing(k)?v>=0:v===0)}));const value=(n,k)=>data[n][t][k].v*(higher(k)?-1:1);return eligible.filter(n=>!eligible.some(o=>o!==n&&objectives.every(k=>value(o,k)<=value(n,k))&&objectives.some(k=>value(o,k)<value(n,k))))}function showDiff(d){if(typeof d==='string')return `<p>${esc(d)}</p>`;return d.map(f=>!f.rows.length?`<p>${esc(f.name)}</p>`:`<h4>${esc(f.name)}</h4><table class="diff"><colgroup><col class="num"><col><col class="num"><col></colgroup><tr><th colspan="2">${esc(a.value)}</th><th colspan="2">${esc(b.value)}</th></tr>${f.rows.map(([tag,i,x,j,y])=>tag==='gap'?`<tr><td colspan="4" class="gap">… unchanged lines omitted …</td></tr>`:`<tr><td class="ln">${i??''}</td><td class="${tag!=='equal'&&i!==null?'del':''}">${esc(x)}</td><td class="ln">${j??''}</td><td class="${tag!=='equal'&&j!==null?'add':''}">${esc(y)}</td></tr>`).join('')}</table>`).join('')}function summaryCell(m,t,k){let base=cell(m,t,k);if(!(timing(k)?slackHeat.checked:heat.checked)||m.v===null||(timing(k)&&m.v<0)||(!higher(k)&&!lower(k)))return base;let vs=names.map(n=>data[n][t][k].v).filter(v=>v!==null),lo=Math.min(...vs),hi=Math.max(...vs);if(lo===hi)return base;let score=(m.v-lo)/(hi-lo);if(lower(k))score=1-score;return base.replace('<td class="','<td style="background-color:hsl('+Math.round(score*120)+' 70% 85%) !important;color:#222" class="')}function visibleNames(t){return names.filter(n=>Object.values(data[n][t]).some(m=>m.v!==null))}function render(){if(!names.length){overview.textContent='No work_* directories found';return}overview.innerHTML=tools.map(t=>`<h2>${t}</h2>${visibleNames(t).length===names.length?'':`<p><small>Hidden (all N/A): ${names.filter(n=>!visibleNames(t).includes(n)).map(esc).join(", ")}</small></p>`}${`<p>${winners(t).length?"Best eligible (Pareto): "+winners(t).map(esc).join(", "):"No eligible run"}. Ranking: ${t==='Genus'?'minimum cell area, power and clock period estimate; setup must pass; all three objectives must be available.':'minimum core area, power and clock period estimate; maximum utilization; setup, hold and verification checks must pass; all objectives must be available.'}</p>`}<table><tr><th>Metric</th><th>Target / config</th>${visibleNames(t).map(n=>`<th class="${winners(t).includes(n)?'best':''}">${esc(n)}${winners(t).includes(n)?' ★':''}</th>`).join('')}</tr><tr><th>Target clock period</th><td class="neutral">from SDC</td>${visibleNames(t).map(n=>{let q=data[n]._targets?.['Target clock period'];let txt=q&&q.v!==null?(q.display||fmt(q.v)+' '+q.unit):'—';return `<td class="neutral${winners(t).includes(n)?' best':''}">${esc(txt)}${q?.source?` <a href="${esc(q.source)}">SDC</a>`:''}</td>`}).join('')}</tr><tr><th>Initial FP utilization</th><td class="neutral">from Innovus script</td>${visibleNames(t).map(n=>{let q=data[n]._targets?.['Initial floorplan utilization'];let txt=q&&q.v!==null?fmt(q.v)+' '+q.unit:'—';return `<td class="neutral${winners(t).includes(n)?' best':''}">${esc(txt)}${q?.source?` <a href="${esc(q.source)}">script</a>`:''}</td>`}).join('')}</tr>${Object.keys(data[names[0]][t]).filter(k=>!k.startsWith('_')).map(k=>`<tr><th>${k}</th><td class="neutral">${(()=>{let vals=[...new Set(visibleNames(t).map(n=>targetText(n,t,k)))];return vals.length===1?vals[0]:vals.filter(v=>v!=='—').join(' / ')||'—'})()}</td>${visibleNames(t).map(n=>summaryCell(data[n][t][k],t,k).replace('<td class="','<td class="'+(winners(t).includes(n)?'best ':''))).join('')}</tr>`).join('')}</table>`).join('');pair.innerHTML=tools.map(t=>`<h3>${t}</h3><table><tr><th>Metric</th><th>Reference</th><th>Candidate</th><th>Delta B-A</th><th>Delta %</th><th>Assessment</th></tr>${Object.keys(data[a.value][t]).map(k=>{let x=data[a.value][t][k],y=data[b.value][t][k],ok=x.v!==null&&y.v!==null&&x.unit===y.unit,d=ok?y.v-x.v:null;let assessment=timing(k)?(!ok?'Unknown':(x.v>=0?'PASS':'FAIL')+' → '+(y.v>=0?'PASS':'FAIL')):!ok?'Unknown':d===0?'Unchanged':higher(k)?(d>0?'Improved':'Worse'):lower(k)?(d<0?'Improved':'Worse'):'No preferred direction';let cl=assessment==='Improved'?'good':assessment==='Worse'?'bad':assessment==='Unknown'?'unknown':'neutral';return `<tr><th>${k}</th>${cell(x,t,k)}${cell(y,t,k)}<td class="${cl}">${ok&&!timing(k)?fmt(d)+(k==='Utilization'?' pp':''):'N/A'}</td><td class="${cl}">${ok&&!timing(k)&&x.v!==0?fmt(100*d/Math.abs(x.v))+'%':'N/A'}</td><td class="${cl}">${assessment}</td></tr>`}).join('')}</table><details><summary>Script diff</summary>${showDiff(diffs[a.value+'|'+b.value][t])}</details>`).join('')}for(const e of [a,b]){e.innerHTML=names.map(n=>`<option>${esc(n)}</option>`).join('');e.onchange=render}if(names.length)b.value=names.at(-1);render();</script>'''.replace('PAYLOAD',payload)
+    page='''<!doctype html><meta charset="utf-8"><title>Run comparison</title><style>body{font:15px system-ui;margin:2em}table{border-collapse:collapse;margin-bottom:2em}td,th{border:1px solid #ccc;padding:.6em;text-align:left}td.bad{background-color:#ffd9d9 !important;color:#9b1515}td.good{background-color:#daf1dc !important;color:#126329}td.unknown{background-color:#eee;color:#555}td.neutral{background-color:#edf2fa}small{display:block;color:#666}pre{white-space:pre-wrap;background:#eee;padding:1em}input{width:7em}th.best{background:#dbeafe;border:3px solid #2563eb}td.best{border-left:3px solid #2563eb;border-right:3px solid #2563eb}.diff{width:100%;table-layout:fixed;font:12px monospace}.diff td,.diff th{border:0;padding:3px 6px;vertical-align:top}.diff td{white-space:pre-wrap;overflow-wrap:anywhere}.diff col.num{width:5ch}.diff .ln{color:#777;text-align:right;background:#f3f4f6;white-space:nowrap;overflow-wrap:normal}.diff .gap{text-align:center;color:#777;background:#f3f4f6}.diff td:nth-child(3){border-left:1px solid #ccc}.diff .del{background:#ffd9d9}.diff .add{background:#daf1dc}tr.sep>th,tr.sep>td{border-bottom:4px solid #444 !important}td.warn{background-color:#fff4d6;color:#7a5200}td.note{vertical-align:top;font-size:13px;max-width:28em}td.note.empty{color:#999}.notebox{max-height:10em;overflow:auto;white-space:pre-wrap}</style><h1>Run comparison</h1><p><span style="background:#daf1dc;color:#126329;padding:6px">PASS / Improved</span> <span style="background:#ffd9d9;color:#9b1515;padding:6px">FAIL / Worse</span> <span style="background:#edf2fa;padding:6px">Neutral / No target</span> <span style="background:#eee;padding:6px">Unavailable</span></p><p>Slack deltas are omitted because constraints may differ. Slack heatmap is independent and never overrides timing failures. Heatmap compares runs within each metric (green = better, red = worse). Higher utilization and lower clock period are preferred. PASS/FAIL uses zero slack or zero violations. Clock period estimate is the reported same-edge setup separation, assuming single-cycle paths; not a measured minimum period. Timing is minimum reported path slack, not sign-off. Compare only equivalent units, views and constraints. Power in mW for supplied report format; Genus timing converted from ps to ns. Genus baseline timing summary may be from an earlier stage; path report used instead.</p><label><input id="heat" type="checkbox" style="width:auto"> Relative heatmap</label> <label><input id="slackHeat" type="checkbox" style="width:auto"> Slack heatmap (compare equivalent constraints only)</label><div id="overview"></div><h2>Pairwise comparison</h2><label>Reference <select id="a"></select></label> <label>Candidate <select id="b"></select></label><div id="pair"></div><script>const [data,diffs]=PAYLOAD;const tg=(n,t,k)=>data[n]._targets?.[t]?.[k];const tgText=q=>q?(q.display??(q.v!==null?fmt(q.v)+' '+q.unit:'N/A')):'N/A';function noteHtml(n){let o=data[n]._note;return o?`<div class="notebox">${esc(o.text)}</div><small><a href="${esc(o.source)}">${esc(o.name)}</a></small>`:'—'}function noteRow(t){return `<tr><th>Notes</th>${visibleNames(t).map(n=>`<td class="note${data[n]._note?'':' empty'}${winners(t).includes(n)?' best':''}">${noteHtml(n)}</td>`).join('')}</tr>`}function targetRows(t){const rows=[['Target clock period','Target clock period','SDC']];if(t==='Innovus')rows.push(['Initial floorplan utilization','Initial FP utilization','script'],['Target aspect ratio','Target aspect ratio','script']);rows.push(['Sessions','Sessions in run dir','']);return rows.map(([k,label,lnk],idx)=>`<tr${idx===rows.length-1?' class="sep"':''}><th>${label}</th>${visibleNames(t).map(n=>{let q=tg(n,t,k);return `<td class="${q?.v==null&&!q?.display?'unknown':q?.warn?'warn':'neutral'}${winners(t).includes(n)?' best':''}" title="${esc(q?.status??'')}">${esc(tgText(q))}${q?.source&&lnk?` <a href="${esc(q.source)}">${lnk}</a>`:''}${q?.warn||(q?.v==null&&!q?.display)?`<small>${esc(q?.status??'')}</small>`:''}</td>`}).join('')}</tr>`).join('')}function pairTargets(t){const ks=Object.keys(data[a.value]._targets?.[t]??{});return ks.map((k,idx)=>{let x=tg(a.value,t,k),y=tg(b.value,t,k),ok=x?.v!=null&&y?.v!=null,d=ok?y.v-x.v:null;const c=q=>q?.v==null&&!q?.display?'unknown':'neutral',cl=ok?'neutral':'unknown';return `<tr${idx===ks.length-1?' class="sep"':''}><th>${k}</th><td class="${c(x)}">${esc(tgText(x))}</td><td class="${c(y)}">${esc(tgText(y))}</td><td class="${cl}">${ok?fmt(d):'N/A'}</td><td class="${cl}">${ok&&x.v?fmt(100*d/Math.abs(x.v))+'%':'N/A'}</td><td class="${cl}">${!ok?'Unknown':d===0?'Same':'Changed'}</td></tr>`}).join('')} const overview=document.getElementById('overview'),pair=document.getElementById('pair'),a=document.getElementById('a'),b=document.getElementById('b'); const names=Object.keys(data), tools=['Innovus','Genus'];const heat=document.getElementById('heat');heat.onchange=()=>render();const slackHeat=document.getElementById('slackHeat');slackHeat.onchange=()=>render();const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const fmt=v=>Number(v.toPrecision(6));const timing=k=>k.endsWith('slack');const lower=k=>['Cell area','Core area','Total power','DRC','Connectivity','Clock period estimate'].includes(k);const higher=k=>timing(k)||k==='Utilization';const zero=k=>['DRC','Connectivity'].includes(k);function target(t,k){return timing(k)||zero(k)?0:null}function cell(m,t,k){if(m.v===null)return `<td class="unknown">N/A<small>${esc(m.status)}</small>${m.source?`<a href="${esc(m.source)}">report</a>`:''}</td>`;let q=target(t,k),cl=timing(k)&&m.v<0?'bad':q===null?'neutral':(timing(k)?m.v>=q:m.v<=q)?'good':'bad';return `<td class="${cl}">${fmt(m.v)} ${esc(m.unit)} ${cl==="bad"?" — FAIL":cl==="good"?" — PASS":""} <a href="${esc(m.source)}">report</a></td>`}function winners(t){const objectives=t==='Genus'?['Cell area','Total power','Clock period estimate']:['Core area','Total power','Clock period estimate','Utilization'];const checks=t==='Genus'?['Setup slack']:['Setup slack','Hold slack','DRC','Connectivity'];const eligible=names.filter(n=>objectives.every(k=>Number.isFinite(data[n][t][k]?.v))&&checks.every(k=>{const v=data[n][t][k]?.v;return Number.isFinite(v)&&(timing(k)?v>=0:v===0)}));const value=(n,k)=>data[n][t][k].v*(higher(k)?-1:1);return eligible.filter(n=>!eligible.some(o=>o!==n&&objectives.every(k=>value(o,k)<=value(n,k))&&objectives.some(k=>value(o,k)<value(n,k))))}function showDiff(d){if(typeof d==='string')return `<p>${esc(d)}</p>`;return d.map(f=>!f.rows.length?`<p>${esc(f.name)}</p>`:`<h4>${esc(f.name)}</h4><table class="diff"><colgroup><col class="num"><col><col class="num"><col></colgroup><tr><th colspan="2">${esc(a.value)}</th><th colspan="2">${esc(b.value)}</th></tr>${f.rows.map(([tag,i,x,j,y])=>tag==='gap'?`<tr><td colspan="4" class="gap">… unchanged lines omitted …</td></tr>`:`<tr><td class="ln">${i??''}</td><td class="${tag!=='equal'&&i!==null?'del':''}">${esc(x)}</td><td class="ln">${j??''}</td><td class="${tag!=='equal'&&j!==null?'add':''}">${esc(y)}</td></tr>`).join('')}</table>`).join('')}function summaryCell(m,t,k){let base=cell(m,t,k);if(!(timing(k)?slackHeat.checked:heat.checked)||m.v===null||(timing(k)&&m.v<0)||(!higher(k)&&!lower(k)))return base;let vs=names.map(n=>data[n][t][k].v).filter(v=>v!==null),lo=Math.min(...vs),hi=Math.max(...vs);if(lo===hi)return base;let score=(m.v-lo)/(hi-lo);if(lower(k))score=1-score;return base.replace('<td class="','<td style="background-color:hsl('+Math.round(score*120)+' 70% 85%) !important;color:#222" class="')}function visibleNames(t){return names.filter(n=>Object.values(data[n][t]).some(m=>m.v!==null))}function render(){if(!names.length){overview.textContent='No work_* directories found';return}overview.innerHTML=tools.map(t=>`<h2>${t}</h2>${visibleNames(t).length===names.length?'':`<p><small>Hidden (all N/A): ${names.filter(n=>!visibleNames(t).includes(n)).map(esc).join(", ")}</small></p>`}${`<p>${winners(t).length?"Best eligible (Pareto): "+winners(t).map(esc).join(", "):"No eligible run"}. Ranking: ${t==='Genus'?'minimum cell area, power and clock period estimate; setup must pass; all three objectives must be available.':'minimum core area, power and clock period estimate; maximum utilization; setup, hold and verification checks must pass; all objectives must be available.'}</p>`}<table><tr><th>Metric</th>${visibleNames(t).map(n=>`<th class="${winners(t).includes(n)?'best':''}">${esc(n)}${winners(t).includes(n)?' ★':''}</th>`).join('')}</tr>${noteRow(t)}${targetRows(t)}${Object.keys(data[names[0]][t]).filter(k=>!k.startsWith('_')).map(k=>`<tr><th>${k}</th>${visibleNames(t).map(n=>summaryCell(data[n][t][k],t,k).replace('<td class="','<td class="'+(winners(t).includes(n)?'best ':''))).join('')}</tr>`).join('')}</table>`).join('');pair.innerHTML=tools.map(t=>`<h3>${t}</h3><table><tr><th>Metric</th><th>Reference</th><th>Candidate</th><th>Delta B-A</th><th>Delta %</th><th>Assessment</th></tr><tr><th>Notes</th><td class="note">${noteHtml(a.value)}</td><td class="note">${noteHtml(b.value)}</td><td colspan="3"></td></tr>${pairTargets(t)}${Object.keys(data[a.value][t]).map(k=>{let x=data[a.value][t][k],y=data[b.value][t][k],ok=x.v!==null&&y.v!==null&&x.unit===y.unit,d=ok?y.v-x.v:null;let assessment=timing(k)?(!ok?'Unknown':(x.v>=0?'PASS':'FAIL')+' → '+(y.v>=0?'PASS':'FAIL')):!ok?'Unknown':d===0?'Unchanged':higher(k)?(d>0?'Improved':'Worse'):lower(k)?(d<0?'Improved':'Worse'):'No preferred direction';let cl=assessment==='Improved'?'good':assessment==='Worse'?'bad':assessment==='Unknown'?'unknown':'neutral';return `<tr><th>${k}</th>${cell(x,t,k)}${cell(y,t,k)}<td class="${cl}">${ok&&!timing(k)?fmt(d)+(k==='Utilization'?' pp':''):'N/A'}</td><td class="${cl}">${ok&&!timing(k)&&x.v!==0?fmt(100*d/Math.abs(x.v))+'%':'N/A'}</td><td class="${cl}">${assessment}</td></tr>`}).join('')}</table><details><summary>Script diff</summary>${showDiff(diffs[a.value+'|'+b.value][t])}</details>`).join('')}for(const e of [a,b]){e.innerHTML=names.map(n=>`<option>${esc(n)}</option>`).join('');e.onchange=render}if(names.length)b.value=names.at(-1);render();</script>'''.replace('PAYLOAD',payload)
     dest=root/'scratch'/'comparrison.html';dest.parent.mkdir(parents=True,exist_ok=True);dest.write_text(page,encoding='utf-8');print(dest)
     for n,ts in data.items():
         for t,ms in ts.items():
+            if t.startswith('_'): continue
             if not snap(root/n,t): print(n,t,'no historical script snapshot')
             for k,m in ms.items():
                 if m['v'] is None: print(n,t,k,m['status'])
