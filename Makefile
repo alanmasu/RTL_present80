@@ -12,6 +12,12 @@
 LIVE := work_live
 NEXT := work_$(shell ls -d work_* 2>/dev/null | sed -n 's/^work_\([0-9][0-9]*\)$$/\1/p' | sort -n | tail -1 | awk '{print $$1+1} END {if (NR==0) print 1}')
 
+# Everything Innovus leaves in the run dir (removed before every pnr, so the
+# live run holds only the session that produced the reports)
+INNOVUS_FILES := db checkDesign timingReports .cadence innovus.* innovus_temp_* \
+                 reports/0[0-9]_* reports/10_* script_snapshots/innovus_* \
+                 *.checkPin.rpt *.conn.rpt* *.geom.rpt* pvsUI_ipvs.log rc_model.bin scheduling_file.cts.*
+
 .PHONY: synth pnr save discard compare
 
 synth:
@@ -28,7 +34,7 @@ ifdef FROM
 	mkdir -p $(LIVE)/reports $(LIVE)/outputs
 	cp $(FROM)/outputs/* $(LIVE)/outputs/
 endif
-	rm -rf $(LIVE)/db $(LIVE)/reports/0[0-9]_* $(LIVE)/reports/10_*
+	cd $(LIVE) && rm -rf $(INNOVUS_FILES)
 	cd $(LIVE) && innovus -init ../scripts/impl.tcl
 
 save:
