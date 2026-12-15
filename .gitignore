@@ -1,2 +1,5 @@
 **work**
 **scratch**
+env.tcl
+**__pycache__/
+sim/out/

@@ -1,0 +1,1 @@
+genus < ../scripts/genus.tcl && innovus -init ../scripts/impl.tcl
