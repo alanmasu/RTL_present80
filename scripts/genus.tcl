@@ -19,7 +19,7 @@ proc doDelete {} {
 }
 
 doSnapshot genus [list $SCRIPTS_DIR/genus.tcl $SCRIPTS_DIR/synthesis_mmmc.tcl $SCRIPTS_DIR/utils.tcl $SDC_FILE]
-doSaveGitHash
+doSaveGitInfo
 
 # # Logical Synthesis
 

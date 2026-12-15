@@ -20,7 +20,7 @@ proc doDelete {} {
 }
 
 doSnapshot innovus [list $SCRIPT_DIR/innovus.tcl $SCRIPT_DIR/environment.tcl $SCRIPT_DIR/utils.tcl $SCRIPT_DIR/mmmc.tcl $BASE_DIR/env.tcl]
-doSaveGitHash
+doSaveGitInfo
 
 ## Exporting script path for re-load the same
 set script_path [info script]

@@ -11,9 +11,27 @@ proc doSnapshot {name files} {
     }
 }
 
-# Write the current git commit hash into git.txt
-proc doSaveGitHash {} {
-    catch {exec env -u LD_LIBRARY_PATH git --git-dir=$::BASE_DIR/.git rev-parse HEAD > $::WORK_DIR/git.txt}
+# Write git.md: commit (or tag), uncommitted changes, how to check it out
+proc doSaveGitInfo {} {
+    set git [list env -u LD_LIBRARY_PATH git --git-dir=$::BASE_DIR/.git --work-tree=$::BASE_DIR]
+    if {[catch {exec {*}$git rev-parse HEAD} hash]} {
+        return
+    }
+    set ref $hash
+    if {![catch {exec {*}$git describe --tags --exact-match HEAD} tag]} {
+        set ref $tag
+    }
+    set dirty "no"
+    if {[catch {exec {*}$git status --porcelain} changes] || $changes ne ""} {
+        set dirty "YES (the exact scripts are in script_snapshots/)"
+    }
+    set fh [open $::WORK_DIR/git.md w]
+    puts $fh "# Git\n"
+    puts $fh "- Commit: `$ref`"
+    puts $fh "- Uncommitted changes: $dirty"
+    puts $fh "\nCheckout:\n"
+    puts $fh "```sh\ngit checkout $ref\n```"
+    close $fh
 }
 
 # Regenerate scratch/comparrison.html
